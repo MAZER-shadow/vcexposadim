@@ -1,0 +1,108 @@
+@startuml domain-verdict-notifications-full
+' Сформировано скриптом uml/gen_domain.py из сущностей JPA и внешних ключей миграций.
+' Править не вручную, а через скрипт: группы и главные поля — в его настройках.
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundcorner 4
+skinparam packageStyle rectangle
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #3C4B5D
+skinparam class {
+    BackgroundColor #FFFFFF
+    BorderColor #3C4B5D
+}
+skinparam package {
+    BorderColor #7C8A9A
+    FontStyle italic
+}
+skinparam nodesep 14
+skinparam ranksep 28
+hide circle
+hide empty members
+left to right direction
+package "Классы других рисунков — показаны только ключом" as refs #F4F4F4 {
+    class CriminalCase <<entity>> {
+        criminal_cases
+        <u>caseId: Long?</u>
+    }
+    class Person <<entity>> {
+        persons
+        <u>personId: Long?</u>
+    }
+}
+package "Уведомления" {
+    class Notification <<entity>> {
+        notifications
+        <u>notificationId: Long?</u>
+        hearingId: Long?  → Hearing
+        deadlineId: Long?  → CaseDeadline
+        evidenceId: Long?  → Evidence
+        recipientPersonId: Long?  → Person
+        recipientEmployeeId: Long?  → Employee
+        subject: String
+        body: String
+        channel: NotificationChannel
+        deliveryStatus: DeliveryStatus
+        createdAt: Instant
+        sentAt: Instant?
+        readAt: Instant?
+    }
+    class UserNotification <<entity>> {
+        user_notification
+        <u>id: Long?</u>
+        recipientEmployeeId: Long  → Employee
+        hearingId: Long  → Hearing
+        hearingHistoryId: Long  → HearingHistory
+        eventType: String
+        message: String
+        createdAt: Instant
+        readAt: Instant?
+    }
+}
+package "Приговор, архив и аудит" {
+    class Verdict <<entity>> {
+        verdicts
+        <u>verdictId: Long?</u>
+        caseId: Long  → CriminalCase
+        judgeId: Long  → Employee
+        verdictDate: LocalDate
+        outcome: VerdictOutcome
+        penaltyDescription: String?
+        imprisonmentMonths: Int?
+        summary: String
+        isFinal: Boolean
+        effectiveDate: LocalDate?
+        documentPath: String?
+        createdAt: Instant
+    }
+    class ArchiveRecord <<entity>> {
+        archive_records
+        <u>archiveId: Long?</u>
+        caseId: Long  → CriminalCase
+        verdictId: Long  → Verdict
+        archivedBy: Long  → Employee
+        archiveNumber: String
+        archivedAt: Instant
+        annotation: String?
+    }
+    class AuditLogEntry <<entity>> {
+        audit_log
+        <u>auditId: Long?</u>
+        employeeId: Long?  → Employee
+        entityName: String
+        entityId: Long?
+        actionCode: String
+        oldData: String?
+        newData: String?
+        createdAt: Instant
+    }
+}
+
+' Связи по внешним ключам. На стороне цели: 1 — значение обязательно, 0..1 — может быть пустым;
+' у ссылающейся таблицы: * — много строк, 0..1 — не более одной (уникальный ключ).
+ArchiveRecord "0..1" -- "1" CriminalCase : caseId
+ArchiveRecord "0..1" -- "1" Verdict : verdictId
+Notification "*" -- "0..1" Person : recipientPersonId
+Verdict "*" -- "1" CriminalCase : caseId
+@enduml

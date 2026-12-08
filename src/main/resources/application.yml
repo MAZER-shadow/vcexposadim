@@ -1,0 +1,83 @@
+spring:
+  application:
+    name: presumption
+
+  datasource:
+    # Значения по умолчанию — из docker-compose.yml; на helios переопределяются переменными окружения
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/presumption}
+    username: ${DB_USER:presumption}
+    password: ${DB_PASSWORD:presumption}
+    hikari:
+      # Страховка: соединение, удержанное дольше минуты, попадает в журнал вместе со стеком вызова
+      leak-detection-threshold: 60000
+
+  jpa:
+    # Сервисы возвращают DTO, а не сущности — держать сессию открытой до конца запроса не нужно
+    open-in-view: false
+    hibernate:
+      # Схему создаёт только Liquibase; Hibernate лишь сверяет маппинг с таблицами
+      ddl-auto: validate
+
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          # Страницы и сценарии не имеют версий в имени файла: браузер каждый раз сверяет их с сервером
+          # (304, если ничего не изменилось) и не показывает устаревший интерфейс после обновления
+          no-cache: true
+
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+    # Контекст должен быть задан явно: без него Liquibase выполняет все changeset,
+    # включая демонстрационные данные с context: demo
+    contexts: default
+
+server:
+  port: 8080
+
+# Swagger UI и описание REST API
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    # Swagger UI берёт CSRF-токен из cookie XSRF-TOKEN и отправляет заголовком X-XSRF-TOKEN —
+    # так работают изменяющие запросы прямо из «Try it out» после входа
+    csrf:
+      enabled: true
+      cookie-name: XSRF-TOKEN
+      header-name: X-XSRF-TOKEN
+    operations-sorter: method
+    tags-sorter: alpha
+    doc-expansion: list
+
+# Настройки самого приложения
+app:
+  storage:
+    # Корень файлового хранилища: скан-копии доказательств и документы (в БД — только метаданные и ссылки)
+    root: ${APP_STORAGE_ROOT:./storage}
+  admin:
+    # Начальный администратор: создаётся только при первом старте на пустой базе
+    login: ${APP_ADMIN_LOGIN:admin}
+    password: ${APP_ADMIN_PASSWORD:admin}
+  demo:
+    # Демонстрационный режим включается профилем demo (файл application-demo.yml)
+    enabled: false
+    password: ${APP_DEMO_PASSWORD:demo}
+  scheduling:
+    # Фоновые задачи: напоминания по срокам и контроль срока хранения
+    enabled: true
+  realtime:
+    # Слушатель уведомлений LISTEN / NOTIFY и поток SSE
+    enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    # Liquibase на каждом старте перечисляет все изменения; оставляем только важное
+    liquibase: WARN

@@ -1,0 +1,71 @@
+@startuml prosecutor-assignment
+' Сценарий UC-4 «Назначить ответственного прокурора» (FR-13, FR-14) — от запроса до базы.
+' Имена классов и методов — из кода; проверки внутри функции — из 003-functions.sql.
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam sequenceArrowThickness 1.2
+skinparam sequence {
+    ArrowColor #3C4B5D
+    LifeCodeBorderColor #9AA6B2
+    LifeCodeBackgroundColor #F4F6F8
+    ParticipantBorderColor #3C4B5D
+    ParticipantBackgroundColor #E8F3EC
+    ParticipantFontSize 12
+    ActorBorderColor #3C4B5D
+    ActorBackgroundColor #F4F6F8
+    GroupBorderColor #8A98A8
+    GroupBackgroundColor #F7F7F7
+    GroupHeaderFontColor #333333
+    DividerBorderColor #8A98A8
+    DividerBackgroundColor #EAF1FB
+    DividerFontColor #333333
+    NoteBorderColor #8A98A8
+    NoteBackgroundColor #FDF8E6
+}
+autonumber
+
+actor "Прокурорский\nруководитель" as head
+participant "ProsecutorController" as ctrl #EAF1FB
+participant "ProsecutorService" as svc
+participant "ProsecutorFunction\nRepository" as fn #FFF6DC
+database "PostgreSQL" as pg #F3EEF9
+
+== Подбор кандидатов (FR-13) ==
+
+head -> ctrl : GET /api/cases/{caseId}/prosecutor-candidates
+ctrl -> svc : recommend(caseId)
+svc -> fn : recommend(caseId)
+fn -> pg : SELECT * FROM fn_recommend_prosecutor(:caseId)
+pg -> pg : доступные прокуроры, нагрузка\nи совпадение специализации
+pg --> fn : prosecutor_id, full_name, active_cases,\nmax_active_cases, specialization_match
+fn --> svc : список кандидатов (ProsecutorCandidateRow)
+ctrl --> head : 200, JSON — RecommendationView
+
+== Назначение (FR-14) ==
+
+head -> ctrl : POST /api/cases/{caseId}/prosecutor
+ctrl -> svc : assign(caseId, request)
+svc -> svc : recommend(caseId): первый кандидат найден
+
+alt кандидатов нет или не указана причина
+    svc --> ctrl : BusinessRuleException → 422\nValidationException → 400
+else кандидат и причина в порядке
+    svc -> fn : assign(caseId, prosecutorId, assignedBy, reason)\nassignedBy = current.requireId()
+    fn -> pg : SELECT fn_assign_prosecutor(:caseId, :prosecutorId,\n:assignedBy, :reason)
+    pg -> pg : роль назначающего, доступность прокурора,\nлимит нагрузки, причина
+    pg -> pg : UPDATE и INSERT в prosecutor_assignments;\nтриггер trg_audit_assignments → audit_log
+    pg --> svc : assignment_id
+    svc -> svc : assignments.findById(assignmentId)\ncaseMapper.toAssignmentView(…)
+    ctrl --> head : 201, JSON — AssignmentView
+end
+
+== Функция этапа 2 отказала ==
+
+fn --x svc : DataAccessException (SQLSTATE P0001)\n«Превышен лимит активных дел прокурора»
+note over svc
+    DbErrorTranslationAspect → BusinessRuleException
+    с текстом правила; ApiExceptionHandler
+    возвращает 422 JSON {errorCode, message}
+end note
+@enduml

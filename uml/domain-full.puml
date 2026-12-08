@@ -1,0 +1,378 @@
+@startuml domain-full
+' Сформировано скриптом uml/gen_domain.py из сущностей JPA и внешних ключей миграций.
+' Править не вручную, а через скрипт: группы и главные поля — в его настройках.
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundcorner 4
+skinparam packageStyle rectangle
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #3C4B5D
+skinparam class {
+    BackgroundColor #FFFFFF
+    BorderColor #3C4B5D
+}
+skinparam package {
+    BorderColor #7C8A9A
+    FontStyle italic
+}
+skinparam nodesep 14
+skinparam ranksep 28
+hide circle
+hide empty members
+top to bottom direction
+package "Справочники дел" {
+    class Department <<entity>> {
+        departments
+        <u>departmentId: Long?</u>
+        name: String
+        departmentType: String
+    }
+    class Role <<entity>> {
+        roles
+        <u>roleId: Long?</u>
+        code: String
+        name: String
+    }
+    class CaseCategory <<entity>> {
+        case_categories
+        <u>categoryId: Long?</u>
+        code: String
+        name: String
+    }
+    class CaseStatus <<entity>> {
+        case_statuses
+        <u>statusId: Long?</u>
+        code: String
+        name: String
+        isFinal: Boolean
+    }
+    class ProceduralRole <<entity>> {
+        procedural_roles
+        <u>proceduralRoleId: Long?</u>
+        code: String
+        name: String
+    }
+}
+package "Сотрудники и роли" {
+    class Employee <<entity>> {
+        employees
+        <u>employeeId: Long?</u>
+        departmentId: Long?  → Department
+        login: String
+        passwordHash: String
+        lastName: String
+        firstName: String
+        middleName: String?
+        email: String?
+        phone: String?
+        isActive: Boolean
+        createdAt: Instant
+    }
+    class EmployeeRole <<entity>> {
+        employee_roles
+        <u>employeeId: Long</u>
+        <u>roleId: Long</u>
+        id: EmployeeRoleId
+        assignedAt: Instant
+    }
+}
+package "Дела, лица и сроки" {
+    class Person <<entity>> {
+        persons
+        <u>personId: Long?</u>
+        lastName: String
+        firstName: String
+        middleName: String?
+        birthDate: LocalDate?
+        email: String?
+        phone: String?
+        createdAt: Instant
+    }
+    class CriminalCase <<entity>> {
+        criminal_cases
+        <u>caseId: Long?</u>
+        categoryId: Long  → CaseCategory
+        statusId: Long  → CaseStatus
+        investigatorId: Long  → Employee
+        departmentId: Long  → Department
+        caseNumber: String
+        registrationDate: LocalDate
+        articleCode: String
+        investigationDeadline: LocalDate?
+        limitationDate: LocalDate?
+        shortDescription: String?
+        createdAt: Instant
+        updatedAt: Instant
+    }
+    class CasePerson <<entity>> {
+        case_persons
+        <u>caseId: Long</u>
+        <u>personId: Long</u>
+        <u>proceduralRoleId: Long</u>
+        id: CasePersonId
+        validFrom: LocalDate
+        validTo: LocalDate?
+        note: String?
+    }
+    class CaseDeadline <<entity>> {
+        case_deadlines
+        <u>deadlineId: Long?</u>
+        caseId: Long  → CriminalCase
+        createdBy: Long  → Employee
+        deadlineType: String
+        dueAt: Instant
+        description: String
+        status: DeadlineStatus
+        createdAt: Instant
+    }
+    class CaseStatusHistory <<entity>> {
+        case_status_history
+        <u>historyId: Long?</u>
+        caseId: Long  → CriminalCase
+        oldStatusId: Long?  → CaseStatus
+        newStatusId: Long  → CaseStatus
+        changedBy: Long?  → Employee
+        changedAt: Instant
+        comment: String?
+    }
+}
+package "Прокуроры" {
+    class ProsecutorProfile <<entity>> {
+        prosecutor_profiles
+        <u>employeeId: Long</u>  → Employee
+        maxActiveCases: Int
+        isAvailable: Boolean
+        specializationNote: String?
+    }
+    class ProsecutorCategory <<entity>> {
+        prosecutor_categories
+        <u>employeeId: Long</u>
+        <u>categoryId: Long</u>
+        id: ProsecutorCategoryId
+    }
+    class ProsecutorAssignment <<entity>> {
+        prosecutor_assignments
+        <u>assignmentId: Long?</u>
+        caseId: Long  → CriminalCase
+        prosecutorId: Long  → ProsecutorProfile
+        assignedBy: Long  → Employee
+        assignedAt: Instant
+        endedAt: Instant?
+        reason: String?
+    }
+}
+package "Справочники" {
+    class EvidenceType <<entity>> {
+        evidence_types
+        <u>evidenceTypeId: Long?</u>
+        code: String
+        name: String
+    }
+    class Courtroom <<entity>> {
+        courtrooms
+        <u>courtroomId: Long?</u>
+        name: String
+        location: String?
+        capacity: Int
+        isActive: Boolean
+    }
+}
+package "Доказательства" {
+    class Evidence <<entity>> {
+        evidences
+        <u>evidenceId: Long?</u>
+        caseId: Long  → CriminalCase
+        evidenceTypeId: Long  → EvidenceType
+        registeredBy: Long  → Employee
+        currentCustodianId: Long  → Employee
+        lossRegisteredBy: Long?  → Employee
+        description: String
+        receivedAt: Instant
+        currentLocation: String
+        admissibilityStatus: AdmissibilityStatus
+        admissibilityReason: String?
+        statusUpdatedAt: Instant
+        storageExpiresAt: LocalDate?
+        lostAt: Instant?
+        lossNote: String?
+    }
+    class EvidenceFile <<entity>> {
+        evidence_files
+        <u>evidenceFileId: Long?</u>
+        evidenceId: Long  → Evidence
+        uploadedBy: Long  → Employee
+        originalName: String
+        storagePath: String
+        mimeType: String
+        sizeBytes: Long
+        checksumSha256: String?
+        uploadedAt: Instant
+    }
+    class EvidenceTransfer <<entity>> {
+        evidence_transfers
+        <u>transferId: Long?</u>
+        evidenceId: Long  → Evidence
+        fromEmployeeId: Long  → Employee
+        toEmployeeId: Long  → Employee
+        fromLocation: String
+        toLocation: String
+        transferredAt: Instant
+        acceptedAt: Instant?
+        note: String?
+    }
+}
+package "Заседания" {
+    class Hearing <<entity>> {
+        hearings
+        <u>hearingId: Long?</u>
+        caseId: Long  → CriminalCase
+        judgeId: Long  → Employee
+        courtroomId: Long  → Courtroom
+        createdBy: Long  → Employee
+        startsAt: Instant
+        endsAt: Instant
+        status: HearingStatus
+        resultSummary: String?
+        createdAt: Instant
+    }
+    class HearingParticipant <<entity>> {
+        hearing_participants
+        <u>hearingId: Long</u>
+        <u>personId: Long</u>
+        updatedBy: Long?  → Employee
+        id: HearingParticipantId
+        attendanceStatus: AttendanceStatus
+        notificationRequired: Boolean
+        notifiedAt: Instant?
+        responseAt: Instant?
+    }
+    class HearingDocument <<entity>> {
+        hearing_documents
+        <u>hearingDocumentId: Long?</u>
+        hearingId: Long  → Hearing
+        uploadedBy: Long  → Employee
+        originalName: String
+        storagePath: String
+        mimeType: String
+        sizeBytes: Long
+        checksumSha256: String?
+        uploadedAt: Instant
+    }
+    class HearingHistory <<entity>> {
+        hearing_history
+        <u>hearingHistoryId: Long?</u>
+        hearingId: Long  → Hearing
+        changedBy: Long?  → Employee
+        eventType: String
+        changedAt: Instant
+    }
+}
+package "Уведомления" {
+    class Notification <<entity>> {
+        notifications
+        <u>notificationId: Long?</u>
+        hearingId: Long?  → Hearing
+        deadlineId: Long?  → CaseDeadline
+        evidenceId: Long?  → Evidence
+        recipientPersonId: Long?  → Person
+        recipientEmployeeId: Long?  → Employee
+        subject: String
+        body: String
+        channel: NotificationChannel
+        deliveryStatus: DeliveryStatus
+        createdAt: Instant
+        sentAt: Instant?
+        readAt: Instant?
+    }
+    class UserNotification <<entity>> {
+        user_notification
+        <u>id: Long?</u>
+        recipientEmployeeId: Long  → Employee
+        hearingId: Long  → Hearing
+        hearingHistoryId: Long  → HearingHistory
+        eventType: String
+        message: String
+        createdAt: Instant
+        readAt: Instant?
+    }
+}
+package "Приговор, архив и аудит" {
+    class Verdict <<entity>> {
+        verdicts
+        <u>verdictId: Long?</u>
+        caseId: Long  → CriminalCase
+        judgeId: Long  → Employee
+        verdictDate: LocalDate
+        outcome: VerdictOutcome
+        penaltyDescription: String?
+        imprisonmentMonths: Int?
+        summary: String
+        isFinal: Boolean
+        effectiveDate: LocalDate?
+        documentPath: String?
+        createdAt: Instant
+    }
+    class ArchiveRecord <<entity>> {
+        archive_records
+        <u>archiveId: Long?</u>
+        caseId: Long  → CriminalCase
+        verdictId: Long  → Verdict
+        archivedBy: Long  → Employee
+        archiveNumber: String
+        archivedAt: Instant
+        annotation: String?
+    }
+    class AuditLogEntry <<entity>> {
+        audit_log
+        <u>auditId: Long?</u>
+        employeeId: Long?  → Employee
+        entityName: String
+        entityId: Long?
+        actionCode: String
+        oldData: String?
+        newData: String?
+        createdAt: Instant
+    }
+}
+
+' Связи по внешним ключам. На стороне цели: 1 — значение обязательно, 0..1 — может быть пустым;
+' у ссылающейся таблицы: * — много строк, 0..1 — не более одной (уникальный ключ).
+ArchiveRecord "0..1" -- "1" CriminalCase : caseId
+ArchiveRecord "0..1" -- "1" Verdict : verdictId
+CaseDeadline "*" -- "1" CriminalCase : caseId
+CasePerson "*" -- "1" CriminalCase : caseId
+CasePerson "*" -- "1" Person : personId
+CasePerson "*" -- "1" ProceduralRole : proceduralRoleId
+CaseStatusHistory "*" -- "1" CriminalCase : caseId
+CaseStatusHistory "*" -- "1" CaseStatus : newStatusId
+CaseStatusHistory "*" -- "0..1" CaseStatus : oldStatusId
+CriminalCase "*" -- "1" CaseCategory : categoryId
+CriminalCase "*" -- "1" Department : departmentId
+CriminalCase "*" -- "1" CaseStatus : statusId
+EmployeeRole "*" -- "1" Employee : employeeId
+EmployeeRole "*" -- "1" Role : roleId
+Employee "*" -- "0..1" Department : departmentId
+EvidenceFile "*" -- "1" Evidence : evidenceId
+EvidenceTransfer "*" -- "1" Evidence : evidenceId
+Evidence "*" -- "1" CriminalCase : caseId
+Evidence "*" -- "1" EvidenceType : evidenceTypeId
+HearingDocument "*" -- "1" Hearing : hearingId
+HearingHistory "*" -- "1" Hearing : hearingId
+HearingParticipant "*" -- "1" Hearing : hearingId
+HearingParticipant "*" -- "1" Person : personId
+Hearing "*" -- "1" CriminalCase : caseId
+Hearing "*" -- "1" Courtroom : courtroomId
+Notification "*" -- "0..1" CaseDeadline : deadlineId
+Notification "*" -- "0..1" Evidence : evidenceId
+Notification "*" -- "0..1" Hearing : hearingId
+Notification "*" -- "0..1" Person : recipientPersonId
+ProsecutorAssignment "*" -- "1" CriminalCase : caseId
+ProsecutorAssignment "*" -- "1" ProsecutorProfile : prosecutorId
+ProsecutorCategory "*" -- "1" CaseCategory : categoryId
+ProsecutorCategory "*" -- "1" ProsecutorProfile : employeeId
+ProsecutorProfile "0..1" -- "1" Employee : employeeId
+UserNotification "*" -- "1" HearingHistory : hearingHistoryId
+UserNotification "*" -- "1" Hearing : hearingId
+Verdict "*" -- "1" CriminalCase : caseId
+@enduml

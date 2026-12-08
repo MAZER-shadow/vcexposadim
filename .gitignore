@@ -1,0 +1,19 @@
+# Gradle
+.gradle/
+build/
+
+# Служебная папка компилятора Kotlin
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+.out/
+.vscode/
+
+# OS
+.DS_Store
+
+# Локальный запуск
+*.log
+storage/

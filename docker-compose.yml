@@ -1,0 +1,24 @@
+name: presumption
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: presumption-db
+    environment:
+      POSTGRES_USER: presumption
+      POSTGRES_PASSWORD: presumption
+      POSTGRES_DB: presumption
+    # 5432 на машине разработки уже занят базой другой лабораторной работы
+    ports:
+      - "5433:5432"
+    volumes:
+      - presumption_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U presumption -d presumption"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  presumption_pgdata:

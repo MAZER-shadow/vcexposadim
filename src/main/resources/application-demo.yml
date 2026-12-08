@@ -1,0 +1,11 @@
+# Демонстрационный режим: ./gradlew bootRun --args='--spring.profiles.active=demo'
+# Накатывает демонстрационную сцену из миграции 007 и ставит пароль demo
+# учётным записям ivanov, petrov, sidorov, smirnova, kuznetsov, orlova, volkov, admin.
+spring:
+  liquibase:
+    # Базовая схема (default) плюс демонстрационные данные (demo)
+    contexts: default,demo
+
+app:
+  demo:
+    enabled: true

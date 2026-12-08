@@ -1,0 +1,144 @@
+@startuml functions
+' Вызов функций и процедуры этапа 2 (раздел 8 отчёта этапа 2) из уровня бизнес-логики.
+' Все имена — из кода: сервисы и репозитории из Kotlin, функции — из 003-functions.sql.
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam packageStyle rectangle
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #3C4B5D
+skinparam class {
+    BackgroundColor #FFFFFF
+    BorderColor #3C4B5D
+}
+skinparam package {
+    BorderColor #7C8A9A
+    FontStyle italic
+}
+skinparam nodesep 25
+skinparam ranksep 60
+hide circle
+hide empty members
+left to right direction
+
+package "service и job — бизнес-логика" as svc #E8F3EC {
+    class ProsecutorService {
+        recommend()
+        assign()
+    }
+    class EvidenceService {
+        transfer()
+    }
+    class HearingService {
+        plan()
+    }
+    class VerdictService {
+        register()
+    }
+    class ArchiveService {
+        search()
+    }
+    class NotificationService {
+        notifyHearingEvent()
+    }
+    class SystemJobs {
+        remindAboutDeadlines()
+    }
+}
+
+package "dbfn — Spring Data, native query и @Procedure" as dbfn #FFF6DC {
+    interface ProsecutorFunctionRepository {
+        recommend()
+        assign()
+    }
+    interface EvidenceFunctionRepository {
+        transfer()
+    }
+    interface HearingFunctionRepository {
+        plan()
+    }
+    interface VerdictFunctionRepository {
+        recordVerdict()
+    }
+    interface ArchiveFunctionRepository {
+        search()
+    }
+    interface NotificationSignalRepository {
+        publish()
+    }
+    interface DeadlineProcedureRepository {
+        generateNotifications()
+    }
+    class DbErrorTranslator {
+        translate()
+    }
+}
+
+package "PostgreSQL — раздел 8 отчёта этапа 2" as pg #F3EEF9 {
+    class "fn_recommend_prosecutor" as f_recommend <<function>> {
+        читает prosecutor_profiles,
+        prosecutor_assignments
+    }
+    class "fn_assign_prosecutor" as f_assign <<function>> {
+        p_case_id, p_prosecutor_id,
+        p_assigned_by, p_reason
+        пишет prosecutor_assignments
+    }
+    class "fn_transfer_evidence" as f_transfer <<function>> {
+        p_evidence_id, p_to_employee_id,
+        p_to_location, p_note
+        пишет evidence_transfers
+    }
+    class "fn_plan_hearing" as f_plan <<function>> {
+        p_case_id, p_judge_id, p_courtroom_id,
+        p_starts_at, p_ends_at, p_created_by
+        пишет hearings,
+        hearing_participants,
+        notifications
+    }
+    class "fn_record_verdict" as f_record <<function>> {
+        p_case_id, p_judge_id, p_verdict_date,
+        p_outcome, p_summary, …
+        пишет verdicts,
+        archive_records,
+        criminal_cases
+    }
+    class "fn_search_archive" as f_search <<function>> {
+        p_article_code, p_judge_id, p_outcome,
+        p_year, p_min_months, p_max_months
+        читает archive_records
+    }
+    class "pr_generate_deadline_notifications" as f_generate <<procedure>> {
+        p_as_of
+        пишет case_deadlines,
+        notifications
+    }
+    class "pg_notify" as f_notify <<«Приложение Б»>> {
+        presumption_notifications
+    }
+}
+
+note bottom of dbfn
+    Ошибки функций и триггеров этапа 2 (RAISE EXCEPTION, SQLSTATE P0001)
+    DbErrorTranslator превращает в BusinessRuleException,
+    ApiExceptionHandler — в JSON с кодом ошибки и статусом 422
+end note
+
+ProsecutorService ..> ProsecutorFunctionRepository
+EvidenceService ..> EvidenceFunctionRepository
+HearingService ..> HearingFunctionRepository
+VerdictService ..> VerdictFunctionRepository
+ArchiveService ..> ArchiveFunctionRepository
+NotificationService ..> NotificationSignalRepository
+SystemJobs ..> DeadlineProcedureRepository : каждые 15 минут
+
+ProsecutorFunctionRepository ..> f_recommend : recommend()
+ProsecutorFunctionRepository ..> f_assign : assign()
+EvidenceFunctionRepository ..> f_transfer : transfer()
+HearingFunctionRepository ..> f_plan : plan()
+VerdictFunctionRepository ..> f_record : recordVerdict()
+ArchiveFunctionRepository ..> f_search : search()
+NotificationSignalRepository ..> f_notify : publish()
+DeadlineProcedureRepository ..> f_generate : generateNotifications()
+@enduml

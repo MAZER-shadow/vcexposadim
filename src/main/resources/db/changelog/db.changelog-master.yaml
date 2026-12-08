@@ -1,0 +1,102 @@
+# Мастер-ченджлог Liquibase.
+#
+# Стиль — как в is-1lab: обычный SQL лежит в sqlFile-файлах рядом с этим yaml,
+# один файл = один changeset. Состав объектов — отчёт этапа 2.
+#
+# Файлы с функциями, триггерами и представлением переигрываются целиком при каждом
+# изменении (runOnChange): состоят из CREATE OR REPLACE и DROP ... IF EXISTS.
+# Внутри тел $$ … $$ есть «;», так что разбиение на команды для них выключено.
+databaseChangeLog:
+  - logicalFilePath: db/changelog/db.changelog-master.yaml
+
+  # 26 таблиц отчёта этапа 2
+  - changeSet:
+      id: 0001-schema
+      author: pavel
+      changes:
+        - sqlFile:
+            path: 001-schema.sql
+            relativeToChangelogFile: true
+
+  # 15 индексов раздела 9 отчёта этапа 2
+  - changeSet:
+      id: 0002-indexes
+      author: pavel
+      changes:
+        - sqlFile:
+            path: 002-indexes.sql
+            relativeToChangelogFile: true
+
+  # Триггеры, шесть прикладных функций и процедура
+  - changeSet:
+      id: 0003-functions
+      author: pavel
+      runOnChange: true
+      changes:
+        - sqlFile:
+            path: 003-functions.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+            stripComments: false
+
+  # Представление v_person_case_status
+  - changeSet:
+      id: 0004-views
+      author: pavel
+      runOnChange: true
+      changes:
+        - sqlFile:
+            path: 004-views.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+            stripComments: false
+
+  # Справочники: нужны приложению всегда
+  - changeSet:
+      id: 0005-dictionaries
+      author: igor
+      changes:
+        - sqlFile:
+            path: 005-dictionaries.sql
+            relativeToChangelogFile: true
+
+  # Уведомления сотрудникам о заседаниях («Приложение Б» отчёта этапа 1)
+  - changeSet:
+      id: 0006-user-notifications
+      author: igor
+      changes:
+        - sqlFile:
+            path: 006-user-notifications.sql
+            relativeToChangelogFile: true
+
+  # Демонстрационные данные: выполняется только с контекстом demo
+  - changeSet:
+      id: 0007-demo-data
+      author: igor
+      context: demo
+      changes:
+        - sqlFile:
+            path: 007-demo-data.sql
+            relativeToChangelogFile: true
+
+  # Расширения под FR-09, FR-11, FR-18
+  - changeSet:
+      id: 0008-extensions
+      author: igor
+      changes:
+        - sqlFile:
+            path: 008-extensions.sql
+            relativeToChangelogFile: true
+
+  # Ограничения расписания заседаний EXCLUDE (отчёт этапа 2, раздел 6).
+  # Для новой базы их создаёт 001-schema; этот changeset добавляет их базам,
+  # созданным до того, как ограничения вернули в схему.
+  - changeSet:
+      id: 0009-hearing-schedule
+      author: pavel
+      changes:
+        - sqlFile:
+            path: 009-hearing-schedule.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+            stripComments: false

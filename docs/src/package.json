@@ -1,0 +1,16 @@
+{
+  "name": "presumption-report-stage3",
+  "version": "1.0.0",
+  "description": "Сборка отчёта по третьему этапу курсовой работы Presumption (docx и pdf)",
+  "scripts": {
+    "build": "bash build.sh",
+    "generate": "node generate.js"
+  },
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "docx": "^9.16.2",
+    "image-size": "^1.2.1"
+  },
+  "private": true
+}

@@ -1,0 +1,156 @@
+@startuml domain-cases
+' Сформировано скриптом uml/gen_domain.py из сущностей JPA и внешних ключей миграций.
+' Править не вручную, а через скрипт: группы и главные поля — в его настройках.
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundcorner 4
+skinparam packageStyle rectangle
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #3C4B5D
+skinparam class {
+    BackgroundColor #FFFFFF
+    BorderColor #3C4B5D
+}
+skinparam package {
+    BorderColor #7C8A9A
+    FontStyle italic
+}
+skinparam nodesep 14
+skinparam ranksep 28
+hide circle
+hide empty members
+left to right direction
+package "Справочники дел" {
+    class Department <<entity>> {
+        departments
+        <u>departmentId: Long?</u>
+        name: String
+        departmentType: String
+    }
+    class Role <<entity>> {
+        roles
+        <u>roleId: Long?</u>
+        code: String
+        name: String
+    }
+    class CaseCategory <<entity>> {
+        case_categories
+        <u>categoryId: Long?</u>
+        code: String
+        name: String
+    }
+    class CaseStatus <<entity>> {
+        case_statuses
+        <u>statusId: Long?</u>
+        code: String
+        isFinal: Boolean
+    }
+    class ProceduralRole <<entity>> {
+        procedural_roles
+        <u>proceduralRoleId: Long?</u>
+        code: String
+        name: String
+    }
+}
+package "Сотрудники и роли" {
+    class Employee <<entity>> {
+        employees
+        <u>employeeId: Long?</u>
+        departmentId: Long?  → Department
+        login: String
+        isActive: Boolean
+    }
+    class EmployeeRole <<entity>> {
+        employee_roles
+        <u>employeeId: Long</u>
+        <u>roleId: Long</u>
+        assignedAt: Instant
+    }
+}
+package "Дела, лица и сроки" {
+    class Person <<entity>> {
+        persons
+        <u>personId: Long?</u>
+        birthDate: LocalDate?
+    }
+    class CriminalCase <<entity>> {
+        criminal_cases
+        <u>caseId: Long?</u>
+        categoryId: Long  → CaseCategory
+        statusId: Long  → CaseStatus
+        investigatorId: Long  → Employee
+        departmentId: Long  → Department
+        caseNumber: String
+        articleCode: String
+    }
+    class CasePerson <<entity>> {
+        case_persons
+        <u>caseId: Long</u>
+        <u>personId: Long</u>
+        <u>proceduralRoleId: Long</u>
+        validFrom: LocalDate
+        validTo: LocalDate?
+    }
+    class CaseDeadline <<entity>> {
+        case_deadlines
+        <u>deadlineId: Long?</u>
+        caseId: Long  → CriminalCase
+        createdBy: Long  → Employee
+        deadlineType: String
+        dueAt: Instant
+    }
+    class CaseStatusHistory <<entity>> {
+        case_status_history
+        <u>historyId: Long?</u>
+        caseId: Long  → CriminalCase
+        oldStatusId: Long?  → CaseStatus
+        newStatusId: Long  → CaseStatus
+        changedBy: Long?  → Employee
+        changedAt: Instant
+    }
+}
+package "Прокуроры" {
+    class ProsecutorProfile <<entity>> {
+        prosecutor_profiles
+        <u>employeeId: Long</u>  → Employee
+        maxActiveCases: Int
+        isAvailable: Boolean
+    }
+    class ProsecutorCategory <<entity>> {
+        prosecutor_categories
+        <u>employeeId: Long</u>
+        <u>categoryId: Long</u>
+    }
+    class ProsecutorAssignment <<entity>> {
+        prosecutor_assignments
+        <u>assignmentId: Long?</u>
+        caseId: Long  → CriminalCase
+        prosecutorId: Long  → ProsecutorProfile
+        assignedBy: Long  → Employee
+        assignedAt: Instant
+        endedAt: Instant?
+    }
+}
+
+' Связи по внешним ключам. На стороне цели: 1 — значение обязательно, 0..1 — может быть пустым;
+' у ссылающейся таблицы: * — много строк, 0..1 — не более одной (уникальный ключ).
+CaseDeadline "*" -- "1" CriminalCase : caseId
+CasePerson "*" -- "1" CriminalCase : caseId
+CasePerson "*" -- "1" Person : personId
+CasePerson "*" -- "1" ProceduralRole : proceduralRoleId
+CaseStatusHistory "*" -- "1" CriminalCase : caseId
+CaseStatusHistory "*" -- "1" CaseStatus : newStatusId
+CaseStatusHistory "*" -- "0..1" CaseStatus : oldStatusId
+CriminalCase "*" -- "1" CaseCategory : categoryId
+CriminalCase "*" -- "1" Department : departmentId
+CriminalCase "*" -- "1" CaseStatus : statusId
+EmployeeRole "*" -- "1" Employee : employeeId
+EmployeeRole "*" -- "1" Role : roleId
+Employee "*" -- "0..1" Department : departmentId
+ProsecutorAssignment "*" -- "1" CriminalCase : caseId
+ProsecutorAssignment "*" -- "1" ProsecutorProfile : prosecutorId
+ProsecutorCategory "*" -- "1" CaseCategory : categoryId
+ProsecutorCategory "*" -- "1" ProsecutorProfile : employeeId
+ProsecutorProfile "0..1" -- "1" Employee : employeeId
+@enduml

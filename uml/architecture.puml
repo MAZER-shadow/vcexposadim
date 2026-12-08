@@ -1,0 +1,99 @@
+@startuml architecture
+' Общая архитектура Presumption: уровни, пакеты и направления зависимостей.
+' В каждом пакете перечислены его классы. Имена — из исходного кода
+' (проверяется скриптом uml/check_names.py). Вызов функций этапа 2 — на рисунке functions.png.
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam packageStyle rectangle
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #3C4B5D
+skinparam class {
+    BackgroundColor #FFFFFF
+    BorderColor #3C4B5D
+}
+skinparam package {
+    BorderColor #7C8A9A
+    FontStyle italic
+}
+skinparam nodesep 30
+skinparam ranksep 50
+hide circle
+hide empty members
+top to bottom direction
+
+class "Сотрудник\n(браузер)" as user <<actor>>
+
+package "static — страницы интерфейса (этап 4)" as static_pkg #F4F6F8 {
+    class "index.html, login.html" as pages
+}
+
+package "controller — REST API, 70 операций" as ctrl #EAF1FB {
+    class "AuthController, AccountController,\nDictionaryController, CaseController,\nPersonController, CaseContentsController,\nEvidenceController, ProsecutorController,\nHearingController, VerdictController,\nArchiveController, NotificationController,\nAuditController" as controllers
+}
+
+package "dto — запросы и ответы" as dto #F4F6F8 {
+    class "64 класса:\n…Request, …View, …Response,\nPageResponse, PageRequest" as dtos
+}
+
+package "service — бизнес-логика" as svc #E8F3EC {
+    class "AuthService, AccountService,\nDictionaryService, CaseService,\nPersonService, DeadlineService,\nEvidenceService, ProsecutorService,\nHearingService, VerdictService,\nArchiveService, StatisticsService,\nNotificationService, AuditService\nCaseMapper, EvidenceMapper, HearingMapper" as services
+    package "service.policy — правила" as policy #E8F3EC {
+        class "CaseStatusPolicy,\nHearingStatusPolicy,\nCaseAccessPolicy" as policies
+    }
+}
+
+package "security и config — вход, сессия, роли" as security #FDF1E7 {
+    class "SecurityConfig, EmployeePrincipal,\nEmployeeUserDetailsService,\nEmployeeSessionContextRepository,\nCurrentEmployee, CsrfCookieFilter,\nRestAuthenticationEntryPoint,\nRestAccessDeniedHandler\nActorAwareDataSource,\nActorDataSourceConfig,\nAppProperties, SchedulingConfig,\nOpenApiConfig" as sec
+}
+
+package "exception — обработка ошибок" as exc #FDF1E7 {
+    class "ApiException, NotFoundException,\nForbiddenException, ConflictException,\nBusinessRuleException,\nValidationException,\nUnauthenticatedException\nApiExceptionHandler,\nDbErrorTranslationAspect" as errors
+}
+
+package "storage, job, realtime, bootstrap" as infra #F4F6F8 {
+    class "FileStorageService — файлы\nSystemJobs — сроки и хранение\nNotificationListener — LISTEN\nSseEmitterRegistry — SSE\nAdminBootstrap\nDemoAccountInitializer" as infra_classes
+}
+
+package "repository — Spring Data JPA" as repo #FFF6DC {
+    class "29 репозиториев\nCriminalCaseRepository,\nPersonRepository,\nEvidenceRepository,\nHearingRepository,\nVerdictRepository, …" as repositories
+}
+
+package "dbfn — вызов функций этапа 2" as dbfn #FFF6DC {
+    class "ProsecutorFunctionRepository,\nEvidenceFunctionRepository,\nHearingFunctionRepository,\nVerdictFunctionRepository,\nArchiveFunctionRepository,\nDeadlineProcedureRepository,\nNotificationSignalRepository,\nDbErrorTranslator" as functions
+}
+
+package "domain — модель хранения" as domain #F3EEF9 {
+    class "29 сущностей JPA, 10 перечислений\nCriminalCase, Evidence, Hearing,\nVerdict, Employee, …" as entities
+}
+
+class "PostgreSQL 16 — база presumption" as pg <<database>> {
+    29 таблиц, 15 индексов
+    6 функций и процедура этапа 2
+    14 триггеров, ограничения
+}
+class "Каталог файлов app.storage.root" as files <<file system>>
+
+user --> pages : HTML, CSS, JS
+user --> ctrl : /api/** — JSON,\nсессия, CSRF, SSE
+ctrl ..> dto
+ctrl ..> svc
+ctrl ..> security : CurrentEmployee
+svc ..> dto
+svc ..> security : CurrentEmployee
+svc ..> exc
+exc ..> dbfn : DbErrorTranslator
+security ..> repo : сотрудники и роли
+svc ..> repo
+svc ..> dbfn
+svc ..> files
+repo ..> domain
+dbfn ..> domain
+repo ..> pg : JPQL, native query
+dbfn ..> pg : native query, @Procedure
+infra ..> svc
+infra ..> dbfn
+infra ..> repo
+infra ..> security
+@enduml

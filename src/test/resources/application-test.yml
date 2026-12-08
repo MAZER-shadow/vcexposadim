@@ -1,0 +1,21 @@
+# Настройки интеграционных тестов: настоящий PostgreSQL поднимает Testcontainers,
+# а фоновые задачи и слушатель уведомлений выключены, чтобы не мешать сценариям.
+app:
+  scheduling:
+    enabled: false
+  realtime:
+    enabled: false
+  storage:
+    root: ${java.io.tmpdir}/presumption-test-storage
+
+logging:
+  level:
+    org.hibernate.SQL: WARN
+
+spring:
+  datasource:
+    hikari:
+      # Диагностика утечек: соединение, занятое дольше порога, печатается вместе со стеком
+      leak-detection-threshold: 3000
+  liquibase:
+    contexts: default

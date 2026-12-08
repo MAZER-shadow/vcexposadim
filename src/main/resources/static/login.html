@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Вход — Presumption</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="login-page">
+<main class="card login-card">
+    <div class="login-brand">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v18M5 21h14M4 7h16"/>
+            <path d="M6 7l-3 6a3.5 3.5 0 0 0 6 0zM18 7l-3 6a3.5 3.5 0 0 0 6 0z"/>
+        </svg>
+        <h1>Presumption</h1>
+    </div>
+    <p class="subtitle">Информационная система сопровождения уголовных дел и судебных процедур</p>
+
+    <form id="login-form" novalidate>
+        <div class="field">
+            <label for="login" class="field-required">Логин</label>
+            <input id="login" name="login" type="text" autocomplete="username" required autofocus>
+        </div>
+        <div class="field">
+            <label for="password" class="field-required">Пароль</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button type="submit" class="btn">Войти</button>
+    </form>
+
+    <div id="login-message" class="mt-16" hidden></div>
+
+    <p class="login-foot">Учётные записи создаёт администратор. Документация интерфейса REST —
+        <a href="/swagger-ui.html">Swagger UI</a>.</p>
+</main>
+<script type="module" src="/js/pages/login.js"></script>
+</body>
+</html>
