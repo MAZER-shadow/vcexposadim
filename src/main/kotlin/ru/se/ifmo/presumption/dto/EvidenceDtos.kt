@@ -76,6 +76,7 @@ data class EvidenceView(
     val storageExpiresAt: LocalDate?,
     @field:Schema(description = "Доказательство утеряно") val lost: Boolean,
     val lossNote: String?,
-    val files: List<EvidenceFileView>,
+    @field:Schema(description = "Число прикреплённых файлов") val fileCount: Long,
+    @field:Schema(description = "Файлы и цепочка владения заполнены только в карточке доказательства; в списках пусты") val files: List<EvidenceFileView>,
     val transfers: List<TransferView>,
 )

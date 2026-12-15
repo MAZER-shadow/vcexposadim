@@ -8,10 +8,10 @@ import ru.se.ifmo.presumption.domain.enums.VerdictOutcome
 import ru.se.ifmo.presumption.dto.ArchiveRecordView
 import ru.se.ifmo.presumption.dto.ArchiveRowView
 import ru.se.ifmo.presumption.dto.ArchiveSearchRequest
-import ru.se.ifmo.presumption.dto.ArchiveSearchResultView
+import ru.se.ifmo.presumption.dto.PageResponse
+import ru.se.ifmo.presumption.dto.toResponse
 import ru.se.ifmo.presumption.exception.ValidationException
 import ru.se.ifmo.presumption.repository.ArchiveRecordRepository
-import ru.se.ifmo.presumption.repository.CriminalCaseRepository
 import ru.se.ifmo.presumption.service.policy.CaseAccessPolicy
 
 /**
@@ -25,7 +25,6 @@ import ru.se.ifmo.presumption.service.policy.CaseAccessPolicy
 @Service
 class ArchiveService(
     private val archive: ArchiveRecordRepository,
-    private val cases: CriminalCaseRepository,
     private val functions: ArchiveFunctionRepository,
     private val caseService: CaseService,
     private val access: CaseAccessPolicy,
@@ -39,9 +38,9 @@ class ArchiveService(
         return archive.findByCaseId(caseId)?.let { toView(it, caseService.caseNumbers(listOf(caseId))[caseId] ?: "") }
     }
 
-    /** Поиск по архиву (FR-20): результаты удовлетворяют всем фильтрам сразу. */
+    /** Поиск по архиву (FR-20) постранично: каждая строка удовлетворяет всем фильтрам и доступна сотруднику. */
     @Transactional(readOnly = true)
-    fun search(request: ArchiveSearchRequest): ArchiveSearchResultView {
+    fun search(request: ArchiveSearchRequest): PageResponse<ArchiveRowView> {
         val min = request.minMonths
         val max = request.maxMonths
         if (min != null && max != null && min > max) throw ValidationException("Минимальный срок наказания больше максимального")
@@ -50,20 +49,25 @@ class ArchiveService(
             throw ValidationException("Результат приговора: conviction, acquittal или dismissal")
         }
 
-        val rows = functions.search(
+        val pageable = request.paging().toPageable()
+        // Право доступа применяется в запросе, до разбиения на страницы: страница выходит полной,
+        // а «всего» считает только доступные сотруднику дела. У кого доступных дел нет, запроса нет
+        val readable = access.readableCaseIds()
+        if (readable != null && readable.isEmpty()) return PageResponse(emptyList(), pageable.pageNumber, pageable.pageSize, 0, 0)
+
+        return functions.search(
             request.articleCode?.trim()?.ifBlank { null },
             request.judgeId,
             outcome,
             request.year,
             min,
             max,
-        )
-        // Идентификатор дела нужен, чтобы открыть карточку из результатов поиска
-        val caseIdByNumber = archive.findByArchiveNumberIn(rows.map { it.archiveNumber }).associate { it.archiveNumber to it.caseId }
-
-        val views = rows.map {
+            seesAll = readable == null,
+            readableIds = readable ?: listOf(-1L),
+            pageable,
+        ).toResponse {
             ArchiveRowView(
-                caseId = caseIdByNumber[it.archiveNumber],
+                caseId = it.caseId,
                 archiveNumber = it.archiveNumber,
                 caseNumber = it.caseNumber,
                 articleCode = it.articleCode,
@@ -72,15 +76,7 @@ class ArchiveService(
                 imprisonmentMonths = it.imprisonmentMonths,
                 judgeName = it.judgeName,
             )
-        }.filter { readable(it) }
-        return ArchiveSearchResultView(views, if (views.isEmpty()) "По заданным фильтрам ничего не найдено" else null)
-    }
-
-    /** Дело из результата поиска доступно сотруднику для чтения (тот же критерий, что у карточки дела). */
-    private fun readable(row: ArchiveRowView): Boolean {
-        if (access.seesAllCases()) return true
-        val caseId = row.caseId ?: return false
-        return access.canRead(cases.findById(caseId).orElse(null) ?: return false)
+        }
     }
 
     private fun toView(record: ArchiveRecord, caseNumber: String) = ArchiveRecordView(

@@ -102,8 +102,20 @@ class TestFixtures(
      * Новый сотрудник для теста с уникальным логином.
      * Нужен там, где тест меняет профиль или роли: чужие сценарии не должны пострадать.
      */
-    fun newEmployee(roleCodes: Set<RoleCode>, lastName: String = "Тестов"): String {
-        val login = "it-" + UUID.randomUUID().toString().take(10)
+    fun newEmployee(roleCodes: Set<RoleCode>, lastName: String = "Тестов"): String =
+        saveEmployee("it-" + UUID.randomUUID().toString().take(10), roleCodes, lastName, null)
+
+    /**
+     * Сотрудники с одинаковыми фамилией и именем — так проверяют, что список с равным ключом сортировки
+     * не теряет и не повторяет строки между страницами. Возвращает логины по порядку создания.
+     */
+    fun newNamesakes(count: Int, roleCodes: Set<RoleCode>, lastName: String): List<String> {
+        val marker = UUID.randomUUID().toString().take(8)
+        return (1..count).map { index -> saveEmployee("it-namesake-$marker-$index", roleCodes, lastName, "Тёзка") }
+    }
+
+    /** Сохраняет сотрудника с логином [login] и ролями [roleCodes]; без [firstName] имя совпадает с логином. */
+    private fun saveEmployee(login: String, roleCodes: Set<RoleCode>, lastName: String, firstName: String?): String {
         val departmentType = when {
             RoleCode.INVESTIGATOR in roleCodes -> "investigation"
             roleCodes.any { it == RoleCode.PROSECUTOR || it == RoleCode.PROSECUTOR_HEAD } -> "prosecution"
@@ -116,7 +128,7 @@ class TestFixtures(
                 it.login = login
                 it.passwordHash = encoder.encode(password) ?: error("хеш")
                 it.lastName = lastName
-                it.firstName = login
+                it.firstName = firstName ?: login
                 it.departmentId = departments.findByDepartmentType(departmentType)?.departmentId
             },
         )
@@ -126,9 +138,9 @@ class TestFixtures(
         return login
     }
 
-    /** Новый прокурор с профилем и специализацией; возвращает логин. */
-    fun newProsecutor(vararg categoryCodes: String, maxActiveCases: Int = 3): String {
-        val login = newEmployee(setOf(RoleCode.PROSECUTOR))
+    /** Новый прокурор с профилем и специализацией; возвращает логин. [lastName] задаёт фамилию — так тесты ищут своих прокуроров. */
+    fun newProsecutor(vararg categoryCodes: String, lastName: String = "Тестов", maxActiveCases: Int = 3): String {
+        val login = newEmployee(setOf(RoleCode.PROSECUTOR), lastName)
         val id = employeeId(login)
         profiles.save(ProsecutorProfile().also { it.employeeId = id; it.maxActiveCases = maxActiveCases })
         categoryCodes.forEach { code ->

@@ -1,5 +1,8 @@
 package ru.se.ifmo.presumption.config
 
+import jakarta.servlet.DispatcherType
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties
+import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.security.authentication.AuthenticationManager
@@ -13,7 +16,9 @@ import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository
 import org.springframework.security.web.csrf.CsrfFilter
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler
+import ru.se.ifmo.presumption.dbfn.DbErrorTranslator
 import ru.se.ifmo.presumption.security.CsrfCookieFilter
+import ru.se.ifmo.presumption.security.DatabaseFailureFilter
 import ru.se.ifmo.presumption.security.EmployeeSessionContextRepository
 import ru.se.ifmo.presumption.security.RestAccessDeniedHandler
 import ru.se.ifmo.presumption.security.RestAuthenticationEntryPoint
@@ -40,6 +45,21 @@ class SecurityConfig {
     @Bean
     fun authenticationManager(configuration: AuthenticationConfiguration): AuthenticationManager =
         configuration.authenticationManager
+
+    /**
+     * Ответ JSON 503 при отказе базы для запросов к API — сам фильтр в `DatabaseFailureFilter`.
+     *
+     * Зарегистрирован на шаг раньше цепочки безопасности: исключение из её фильтров попадает
+     * в этот фильтр, а не в Tomcat. Только для обычных запросов: повторную обработку ошибки
+     * контейнером фильтр уже не встречает.
+     */
+    @Bean
+    fun databaseFailureFilter(dbErrors: DbErrorTranslator): FilterRegistrationBean<DatabaseFailureFilter> =
+        FilterRegistrationBean(DatabaseFailureFilter(dbErrors)).apply {
+            order = SecurityFilterProperties.DEFAULT_FILTER_ORDER - 1
+            urlPatterns = listOf("/api/*")
+            setDispatcherTypes(DispatcherType.REQUEST)
+        }
 
     /** Цепочка фильтров безопасности. */
     @Bean

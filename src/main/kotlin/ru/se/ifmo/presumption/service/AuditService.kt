@@ -6,6 +6,7 @@ import ru.se.ifmo.presumption.domain.entity.AuditLogEntry
 import ru.se.ifmo.presumption.domain.enums.RoleCode
 import ru.se.ifmo.presumption.dto.AuditEntryView
 import ru.se.ifmo.presumption.dto.AuditFilter
+import ru.se.ifmo.presumption.dto.PageRequest
 import ru.se.ifmo.presumption.dto.PageResponse
 import ru.se.ifmo.presumption.exception.ForbiddenException
 import ru.se.ifmo.presumption.repository.AuditLogRepository
@@ -37,28 +38,28 @@ class AuditService(
             filter.entityName != null && filter.entityId != null ->
                 // чужие действия с объектом отсекает сам запрос: иначе страница выходила с пропусками, а счётчик — чужой
                 if (isAdmin) {
-                    audit.findByEntityNameAndEntityIdOrderByCreatedAtDesc(filter.entityName.trim(), filter.entityId, filter.paging().toPageable())
+                    audit.findByEntityNameAndEntityIdOrderByCreatedAtDescAuditIdDesc(filter.entityName.trim(), filter.entityId, filter.paging().toPageable())
                 } else {
-                    audit.findByEntityNameAndEntityIdAndEmployeeIdOrderByCreatedAtDesc(
+                    audit.findByEntityNameAndEntityIdAndEmployeeIdOrderByCreatedAtDescAuditIdDesc(
                         filter.entityName.trim(),
                         filter.entityId,
                         me,
                         filter.paging().toPageable(),
                     )
                 }
-            filter.employeeId != null -> audit.findByEmployeeIdOrderByCreatedAtDesc(filter.employeeId, filter.paging().toPageable())
-            isAdmin -> audit.findAllByOrderByCreatedAtDesc(filter.paging().toPageable())
-            else -> audit.findByEmployeeIdOrderByCreatedAtDesc(me, filter.paging().toPageable())
+            filter.employeeId != null -> audit.findByEmployeeIdOrderByCreatedAtDescAuditIdDesc(filter.employeeId, filter.paging().toPageable())
+            isAdmin -> audit.findAllByOrderByCreatedAtDescAuditIdDesc(filter.paging().toPageable())
+            else -> audit.findByEmployeeIdOrderByCreatedAtDescAuditIdDesc(me, filter.paging().toPageable())
         }
 
         // каждый запрос сотрудника без прав администратора уже отобран по нему самому
         return PageResponse(toViews(page.content), page.number, page.size, page.totalElements, page.totalPages)
     }
 
-    /** История одного объекта: например, смен статуса допуска доказательства (FR-09). */
+    /** История одного объекта: например, смен статуса допуска доказательства (FR-09); постранично. */
     @Transactional(readOnly = true)
-    fun objectHistory(entityName: String, entityId: Long, page: Int, size: Int): PageResponse<AuditEntryView> =
-        list(AuditFilter(entityName = entityName, entityId = entityId, page = page, size = size))
+    fun objectHistory(entityName: String, entityId: Long, paging: PageRequest): PageResponse<AuditEntryView> =
+        list(AuditFilter(entityName = entityName, entityId = entityId, page = paging.page, size = paging.size))
 
     private fun toViews(entries: List<AuditLogEntry>): List<AuditEntryView> {
         val names = dictionary.employeeNames(entries.mapNotNull { it.employeeId })

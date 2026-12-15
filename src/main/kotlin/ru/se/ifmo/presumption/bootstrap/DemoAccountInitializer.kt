@@ -7,17 +7,17 @@ import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
 import ru.se.ifmo.presumption.config.AppProperties
-import ru.se.ifmo.presumption.domain.entity.Employee
 import ru.se.ifmo.presumption.repository.EmployeeRepository
 
 /**
- * Проставляет настоящие пароли демонстрационным учётным записям (профиль `demo`).
+ * Проставляет настоящие пароли демонстрационным учётным записям (профили `demo` и `playground`).
  *
  * В миграции 007 хеши — заглушки: отчёт этапа 2 требует, чтобы настоящие BCrypt-хеши
  * формировались на серверной стороне. Пароль один для всех, задан в `app.demo.password`.
+ * Сотрудники большого наполнения (миграция 010) уже несут настоящий хеш и здесь не нужны.
  */
 @Component
-@Profile("demo")
+@Profile("demo", "playground")
 class DemoAccountInitializer(
     private val properties: AppProperties,
     private val employees: EmployeeRepository,

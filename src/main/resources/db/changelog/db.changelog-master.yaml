@@ -6,6 +6,7 @@
 # Файлы с функциями, триггерами и представлением переигрываются целиком при каждом
 # изменении (runOnChange): состоят из CREATE OR REPLACE и DROP ... IF EXISTS.
 # Внутри тел $$ … $$ есть «;», так что разбиение на команды для них выключено.
+# Расширения PostgreSQL не используются: схема собирается и на сервере без пакета contrib.
 databaseChangeLog:
   - logicalFilePath: db/changelog/db.changelog-master.yaml
 
@@ -13,6 +14,11 @@ databaseChangeLog:
   - changeSet:
       id: 0001-schema
       author: pavel
+      # Контрольная сумма версии файла до 8 декабря 2026, когда в нём ещё были
+      # расширение btree_gist и ограничения расписания. Базы, созданные той версией,
+      # проходят проверку суммы и не выполняют файл заново; их расписание переводит
+      # changeset 0009.
+      validCheckSum: "9:310d2c87ecc6ad65e259be99942bc690"
       changes:
         - sqlFile:
             path: 001-schema.sql
@@ -88,15 +94,33 @@ databaseChangeLog:
             path: 008-extensions.sql
             relativeToChangelogFile: true
 
-  # Ограничения расписания заседаний EXCLUDE (отчёт этапа 2, раздел 6).
-  # Для новой базы их создаёт 001-schema; этот changeset добавляет их базам,
-  # созданным до того, как ограничения вернули в схему.
+  # Расписание заседаний: функция слота и ограничения EXCLUDE (отчёт этапа 2, раздел 6).
+  # Для новой базы их создаёт этот changeset — таблица hearings в 001-schema без них.
+  # Переигрывается при каждом изменении и приводит расписание к текущему виду на любой
+  # базе: заменяет ограничения прежней версии (на расширении btree_gist) или добавляет
+  # их базе ранней версии, где их не было.
   - changeSet:
       id: 0009-hearing-schedule
       author: pavel
+      runOnChange: true
       changes:
         - sqlFile:
             path: 009-hearing-schedule.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+            stripComments: false
+
+  # Большое наполнение базы для упражнений с интерфейсом: выполняется только
+  # с контекстом playground (профиль playground включает его вместе с demo).
+  # Демонстрационную сцену 007 не меняет — у него свои сотрудники, залы, лица и дела.
+  # Внутри один блок DO с телом $$ … $$, поэтому разбиение на команды выключено.
+  - changeSet:
+      id: 0010-playground-data
+      author: pavel
+      context: playground
+      changes:
+        - sqlFile:
+            path: 010-playground-data.sql
             relativeToChangelogFile: true
             splitStatements: false
             stripComments: false

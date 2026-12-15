@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component
 import ru.se.ifmo.presumption.domain.entity.CriminalCase
 import ru.se.ifmo.presumption.domain.enums.RoleCode
 import ru.se.ifmo.presumption.exception.ForbiddenException
+import ru.se.ifmo.presumption.repository.CriminalCaseRepository
 import ru.se.ifmo.presumption.repository.ProsecutorAssignmentRepository
 import ru.se.ifmo.presumption.security.CurrentEmployee
 
@@ -15,6 +16,7 @@ import ru.se.ifmo.presumption.security.CurrentEmployee
  */
 @Component
 class CaseAccessPolicy(
+    private val cases: CriminalCaseRepository,
     private val assignments: ProsecutorAssignmentRepository,
     private val current: CurrentEmployee,
 ) {
@@ -67,6 +69,24 @@ class CaseAccessPolicy(
         val me = current.idOrNull() ?: return emptyList()
         return when {
             RoleCode.INVESTIGATOR.code in roles -> null // ограничение по следователю накладывает сам запрос
+            RoleCode.PROSECUTOR.code in roles ->
+                assignments.findByProsecutorIdAndEndedAtIsNull(me).mapNotNull { it.caseId.takeIf { id -> id != 0L } }
+            else -> emptyList()
+        }
+    }
+
+    /**
+     * Идентификаторы дел, которые текущий сотрудник вправе читать, — для списков,
+     * где доступ ограничивают в самом запросе, до разбиения на страницы (поиск по архиву, дела лица).
+     * Критерий тот же, что у [canRead]: следователь читает свои дела, прокурор — назначенные ему.
+     * `null` — сотрудник видит все дела; пустой список — доступных дел нет.
+     */
+    fun readableCaseIds(): List<Long>? {
+        if (seesAllCases()) return null
+        val roles = current.roles()
+        val me = current.idOrNull() ?: return emptyList()
+        return when {
+            RoleCode.INVESTIGATOR.code in roles -> cases.findCaseIdsByInvestigatorId(me)
             RoleCode.PROSECUTOR.code in roles ->
                 assignments.findByProsecutorIdAndEndedAtIsNull(me).mapNotNull { it.caseId.takeIf { id -> id != 0L } }
             else -> emptyList()

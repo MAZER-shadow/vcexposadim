@@ -4,18 +4,22 @@
 import { get, put } from '../api.js';
 import { prosecutorAssignmentDialog } from '../parts.js';
 import { startPage } from '../shell.js';
-import { badgeHtml, buttonHtml, checkboxes, esc, field, formDialog, input, loadingHtml, onAction, options, param, query, select, table, textarea, toast } from '../ui.js';
+import {
+    alertHtml, attachPicker, badgeHtml, buttonHtml, checkboxes, esc, fallbackPage, field, formDialog, input, loadingHtml, onAction,
+    pagination, param, PICKER_PAGE, pickerHtml, query, table, textarea, toast,
+} from '../ui.js';
 
 /** Доля нагрузки, с которой шкала становится жёлтой, и с которой — красной. */
 const LOAD_WARN = 0.8;
 const LOAD_FULL = 1;
 
+const PAGE_SIZE = 20;
+
 startPage(async (ctx) => {
     const root = document.getElementById('page');
     const canManage = ctx.can('PROSECUTOR_HEAD', 'ADMIN');
-    const state = { search: param('query') || '' };
-    // дела для формы назначения: загружаются ниже, а нужны и самой функции назначения
-    let cases = [];
+    // поиск и номер страницы лежат в адресе: возврат на страницу открывает прежний список
+    const state = { search: param('query') || '', page: Number(param('page') || 0) };
 
     root.innerHTML = '<div class="page-head"><div><h1>Прокуроры</h1><p class="page-subtitle">Специализация, доступность и нагрузка</p></div></div>'
         + (canManage ? '<section class="card mb-16" id="assign"><div class="card-header"><h2>Назначение прокурора на дело</h2></div>'
@@ -26,14 +30,14 @@ startPage(async (ctx) => {
         + '<div class="card-body tight" id="result"></div></section>';
 
     if (canManage) {
-        // кандидатов подбирают по делу — список дел для формы назначения
-        cases = (await get('/api/cases' + query({ size: 100 }))).content;
+        // кандидатов подбирают по делу: дело выбирают поиском по реестру, а не из первых ста записей
         const form = root.querySelector('#assign-form');
-        form.innerHTML = field('Дело', select('caseId', options(cases.map((item) => ({
-            value: item.id,
-            label: item.caseNumber + ' — ' + item.categoryName,
-        })), { placeholder: '— выберите дело —' })), { className: 'grow' })
+        form.innerHTML = field('Дело', pickerHtml('caseId', { placeholder: 'Номер или описание дела', required: true }), { className: 'grow' })
             + '<button type="submit" class="btn">Подобрать кандидатов</button>';
+        attachPicker(form.querySelector('.picker'), {
+            search: (text, page) => get('/api/cases' + query({ query: text, page, size: PICKER_PAGE })),
+            item: (item) => ({ value: item.id, label: item.caseNumber + ' — ' + item.categoryName }),
+        });
         form.addEventListener('submit', (event) => {
             event.preventDefault();
             // ошибка подбора кандидатов показывается коротким сообщением, как и у остальных действий
@@ -41,35 +45,55 @@ startPage(async (ctx) => {
         });
         if (location.hash === '#assign') {
             root.querySelector('#assign').scrollIntoView({ block: 'start' });
-            form.elements.caseId.focus();
+            form.querySelector('.picker-search').focus();
         }
+    }
+
+    /** Запоминает поиск и номер страницы в адресе страницы. */
+    function saveState() {
+        window.history.replaceState(null, '', '/prosecutors.html' + query({ query: state.search, page: state.page || '' }));
     }
 
     root.querySelector('#filters').addEventListener('submit', (event) => {
         event.preventDefault();
         state.search = event.target.elements.query.value.trim();
-        window.history.replaceState(null, '', '/prosecutors.html' + query({ query: state.search }));
+        state.page = 0; // с новым поиском результат начинают с первой страницы
+        saveState();
         load();
     });
     await load();
 
     /** Назначает прокурора на выбранное дело и обновляет нагрузку в списке. */
     async function assign(caseId) {
-        const item = cases.find((candidate) => String(candidate.id) === String(caseId));
-        if (!item) {
+        if (!caseId) {
             toast('Выберите дело', 'error');
             return;
         }
-        if (await prosecutorAssignmentDialog(item.id, item.caseNumber)) {
+        const number = (await get('/api/cases/' + caseId)).case.caseNumber;
+        if (await prosecutorAssignmentDialog(caseId, number)) {
             await load();
         }
     }
 
-    /** Загружает профили и рисует таблицу. */
+    /** Загружает страницу профилей и рисует таблицу с переключателем страниц. */
     async function load() {
         const result = root.querySelector('#result');
         result.innerHTML = loadingHtml();
-        const profiles = await get('/api/prosecutors' + query({ query: state.search }));
+        let data;
+        try {
+            data = await get('/api/prosecutors' + query({ query: state.search, page: state.page, size: PAGE_SIZE }));
+        } catch (error) {
+            result.innerHTML = alertHtml('error', esc(error.message));
+            return;
+        }
+        // запрошенной страницы уже нет — записей стало меньше: список уходит на последнюю существующую
+        const fallback = fallbackPage(data);
+        if (fallback !== null) {
+            state.page = fallback;
+            saveState();
+            await load();
+            return;
+        }
         result.innerHTML = '';
         result.append(table([
             {
@@ -94,7 +118,12 @@ startPage(async (ctx) => {
                 nowrap: true,
                 cell: (profile) => (canManage && profile.active ? buttonHtml('Изменить профиль', 'edit', 'data-id="' + profile.employeeId + '"') : ''),
             },
-        ], profiles, { empty: state.search ? 'Прокуроры не найдены' : 'Профили прокуроров не заведены' }));
+        ], data.content, { empty: state.search ? 'Прокуроры не найдены' : 'Профили прокуроров не заведены' }));
+        result.append(pagination(data.page, data.totalPages, data.totalElements, (page) => {
+            state.page = page;
+            saveState();
+            load();
+        }));
     }
 
     /** Нагрузка прокурора: число активных дел, лимит и шкала. */

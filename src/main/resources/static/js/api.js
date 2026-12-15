@@ -23,7 +23,7 @@ function cookie(name) {
 }
 
 /** Возвращает CSRF-токен; если cookie ещё не выдан, делает любой запрос — сервер выдаст токен в ответе. */
-export async function csrfToken() {
+async function csrfToken() {
     let token = cookie('XSRF-TOKEN');
     if (!token) {
         await fetch('/api/auth/me', { credentials: 'same-origin' });
@@ -95,12 +95,33 @@ export async function request(method, url, body) {
 
 /** GET-запрос. */
 export const get = (url) => request('GET', url);
+
+/**
+ * Читает постраничный список целиком: страницами по [pageSize], пока не кончатся страницы.
+ * Страниц больше [maxPages] не читает — защита от бесконечного цикла; вернувшееся `complete` говорит,
+ * дочитан ли список. Параметры [params] уходят в каждый запрос вместе с номером страницы.
+ */
+export async function getAll(url, { params = {}, pageSize = 100, maxPages = 50 } = {}) {
+    const items = [];
+    for (let page = 0; page < maxPages; page++) {
+        const search = new URLSearchParams();
+        Object.entries({ ...params, page, size: pageSize }).forEach(([name, value]) => {
+            if (value !== undefined && value !== null && value !== '') {
+                search.set(name, value);
+            }
+        });
+        const line = search.toString();
+        const data = await get(url + (line ? '?' + line : ''));
+        items.push(...(data.content || []));
+        if (page + 1 >= (data.totalPages || 0)) {
+            return { items, complete: true };
+        }
+    }
+    return { items, complete: false };
+}
 /** POST-запрос с телом (объект или FormData). */
 export const post = (url, body) => request('POST', url, body);
 /** PUT-запрос с телом. */
 export const put = (url, body) => request('PUT', url, body);
 /** PATCH-запрос с телом. */
 export const patch = (url, body) => request('PATCH', url, body);
-
-/** Адрес скачивания файла: браузер сам передаст cookie сессии, перейдя по ссылке. */
-export const fileUrl = (url) => url;

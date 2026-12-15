@@ -4,7 +4,7 @@ import { ApiError, get, post, put } from '../api.js';
 import { ROLE_NAMES } from '../format.js';
 import { startPage } from '../shell.js';
 import {
-    actionButton, badgeHtml, buttonHtml, checkboxes, confirmDialog, dictOptions, esc, field, formDialog, initTabs, input,
+    actionButton, badgeHtml, buttonHtml, checkboxes, confirmDialog, dictOptions, esc, fallbackPage, field, formDialog, initTabs, input,
     html, onAction, options, pagination, query, select, table, toast,
 } from '../ui.js';
 
@@ -61,6 +61,11 @@ startPage(async (ctx) => {
             get('/api/courtrooms?includeInactive=true'),
             get('/api/dictionaries'),
         ]);
+        // запрошенной страницы уже нет — записей стало меньше: список уходит на последнюю существующую
+        const fallback = fallbackPage(accounts);
+        if (fallback !== null) {
+            accounts = await get('/api/admin/accounts' + query({ page: fallback, size: PAGE_SIZE }));
+        }
     }
 
     /** Перечитывает данные и заполняет вкладки заново. */

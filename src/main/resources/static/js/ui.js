@@ -28,11 +28,6 @@ export function query(params) {
     return line ? '?' + line : '';
 }
 
-/** Адрес страницы с параметрами: pageUrl('/case.html', {id: 5}) → /case.html?id=5. */
-export function pageUrl(path, params) {
-    return path + query(params);
-}
-
 /** Параметр адресной строки или null. */
 export function param(name) {
     return new URLSearchParams(window.location.search).get(name);
@@ -111,28 +106,84 @@ export function statCardsHtml(items) {
         + '</div><div class="stat-card-value">' + esc(value) + '</div><div class="stat-card-note">' + esc(note) + '</div></div>').join('') + '</div>';
 }
 
-/** Постраничная навигация; null, если страница одна. */
+/**
+ * Страница, открытая последней через поле номера, и момент перехода: когда список с ней перерисовался,
+ * фокус возвращается в поле — следующий номер можно вводить сразу. null — возвращать нечего.
+ */
+let pagerJump = null;
+
+/** Как долго после перехода через поле номера фокус возвращается в него (миллисекунд). */
+const PAGER_FOCUS_WINDOW = 10000;
+
+/**
+ * Постраничная навигация: «← Назад / Страница [X] из Y (всего N) / Перейти / Вперёд →»; для единственной страницы — «Всего: N».
+ * Номер страницы можно ввести: Enter или «Перейти» открывает её; число за пределами списка заменяется ближайшей существующей
+ * страницей, пустое поле или не целое число — прежним номером.
+ */
 export function pagination(page, totalPages, totalElements, onPage) {
     if (totalPages <= 1) {
         return html('<div class="pager">Всего: ' + esc(totalElements) + '</div>');
     }
+    // поле текстовое, а не number: в числовом браузер не выделяет показанный номер, и печать дописывает его, а не заменяет
     const element = html('<div class="pager"><button type="button" class="btn btn-secondary btn-sm" data-dir="-1">← Назад</button>'
-        + '<span>Страница ' + (page + 1) + ' из ' + totalPages + ' (всего ' + esc(totalElements) + ')</span>'
+        + '<span>Страница <input class="pager-page" type="text" inputmode="numeric" autocomplete="off" value="' + (page + 1) + '"'
+        + ' title="Введите номер страницы и нажмите Enter" aria-label="Номер страницы"> из ' + totalPages + ' (всего ' + esc(totalElements) + ')</span>'
+        + '<button type="button" class="btn btn-secondary btn-sm" data-go>Перейти</button>'
         + '<button type="button" class="btn btn-secondary btn-sm" data-dir="1">Вперёд →</button></div>');
     const back = element.querySelector('[data-dir="-1"]');
     const forward = element.querySelector('[data-dir="1"]');
+    const field = element.querySelector('.pager-page');
     back.disabled = page <= 0;
     forward.disabled = page >= totalPages - 1;
     back.addEventListener('click', () => onPage(page - 1));
     forward.addEventListener('click', () => onPage(page + 1));
+    /** Открывает страницу с введённым номером. */
+    const go = () => {
+        const typed = field.value.trim();
+        const next = /^-?\d+$/.test(typed) ? Math.min(Math.max(Number(typed), 1), totalPages) - 1 : page;
+        if (next === page) {
+            field.value = page + 1; // текущая страница или поле без целого числа — показываем настоящий номер выделенным
+            field.select();
+            return;
+        }
+        pagerJump = { page: next, at: Date.now() };
+        onPage(next);
+    };
+    element.querySelector('[data-go]').addEventListener('click', go);
+    field.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') { // нажатие в поле не отправляет форму, внутри которой оказался переключатель
+            event.preventDefault();
+            go();
+        }
+    });
+    // при входе в поле показанный номер выделяется — печать заменяет его
+    field.addEventListener('focus', () => field.select());
+    if (pagerJump && pagerJump.page === page && Date.now() - pagerJump.at < PAGER_FOCUS_WINDOW) {
+        pagerJump = null;
+        // страница добавляет переключатель на экран после этого вызова — фокус ставится следующим шагом
+        setTimeout(() => {
+            if (field.isConnected) {
+                field.focus({ preventScroll: true });
+            }
+        }, 0);
+    }
     return element;
+}
+
+/**
+ * Страница, на которую нужно вернуть список, когда запрошенной уже нет: записей стало меньше, пока
+ * страница была открыта (дело закрыли, роль прекратили, запись прочитали) или адрес устарел.
+ * null — запрошенная страница существует. data — страница ответа сервера (content, page, totalPages).
+ */
+export function fallbackPage(data) {
+    return !data.content.length && data.page > 0 ? Math.max(data.totalPages - 1, 0) : null;
 }
 
 /**
  * Читает значения формы: пустые строки дают null, числа — number, группа флажков с одним именем — массив значений.
  * Поля выбора файла не читаются — файл отправитель берёт из form.elements…files; из переключателей — только отмеченный.
  */
-export function readForm(form) {
+function readForm(form) {
     const values = {};
     const groups = {};
     form.querySelectorAll('[name]').forEach((input) => {
@@ -236,11 +287,6 @@ export function dictOptions(items, { selected = null, placeholder = '— выб�
     return options(list, { selected, placeholder });
 }
 
-/** Ошибка поля «поле обязательно к заполнению». */
-export function requiredLabel(text) {
-    return '<span class="field-required">' + esc(text) + '</span>';
-}
-
 /**
  * Модальное окно с формой. body — разметка полей внутри <form>; afterOpen(form) вызывается до показа.
  * onSubmit(values) выполняет запрос и возвращает результат: успех закрывает окно, ошибка показывается в нём.
@@ -318,6 +364,131 @@ function requiredMissing(form) {
     });
 }
 
+/** Пауза после ввода, прежде чем элемент выбора уходит с поиском на сервер. */
+const PICKER_DELAY = 300;
+
+/** Сколько совпадений элемент выбора запрашивает за один раз. */
+export const PICKER_PAGE = 20;
+
+/**
+ * Разметка элемента выбора записи из большого списка: поле поиска и скрытое поле с именем [name] —
+ * форма читает его как значение обычного поля. Поведение подключает attachPicker().
+ * required ставит признак обязательности на скрытое поле: formDialog проверяет его до отправки.
+ */
+export function pickerHtml(name, { placeholder = 'Начните вводить название', required = false } = {}) {
+    return '<div class="picker">'
+        + '<input type="hidden" name="' + esc(name) + '"' + (required ? ' required' : '') + '>'
+        + '<input type="text" class="picker-search" placeholder="' + esc(placeholder) + '" autocomplete="off" aria-expanded="false">'
+        + '<div class="picker-list" hidden></div>'
+        + '</div>';
+}
+
+/**
+ * Подключает выбор к элементу разметки pickerHtml(): по мере ввода текста ищет записи страницами
+ * по PICKER_PAGE и предлагает списком; «Показать ещё» добавляет следующую страницу. Выбранная запись
+ * попадает в скрытое поле, а её название показывается в поле поиска; новый текст сбрасывает выбор.
+ * search(text, page) возвращает страницу {content, totalPages, totalElements}; item(row) — {value, label};
+ * preset — выбранная заранее запись {value, label}; exclude — значения, которые не предлагаются.
+ */
+export function attachPicker(root, { search, item, preset = null, exclude = [] }) {
+    const hidden = root.querySelector('input[type=hidden]');
+    const input = root.querySelector('.picker-search');
+    const list = root.querySelector('.picker-list');
+    const skip = new Set(exclude.map(String));
+    let text = '';
+    let fetched = 0;
+    let request = 0;
+    let timer;
+
+    /** Показывает или прячет список вариантов. */
+    function showList(visible) {
+        list.hidden = !visible;
+        input.setAttribute('aria-expanded', visible ? 'true' : 'false');
+    }
+
+    /** Записывает выбор в скрытое поле и показывает название записи вместо текста поиска. */
+    function choose(value, label) {
+        hidden.value = value;
+        input.value = label;
+        showList(false);
+    }
+
+    /** Добавляет в список страницу совпадений [page] для текущего текста. */
+    async function drawPage(page) {
+        const mine = ++request;
+        list.querySelector('.picker-more')?.remove();
+        let data;
+        try {
+            data = await search(text, page);
+        } catch (error) {
+            if (mine !== request) {
+                return;
+            }
+            list.innerHTML = '<div class="picker-empty">' + esc(error.message) + '</div>';
+            showList(true);
+            return;
+        }
+        if (mine !== request) {
+            return; // текст поиска уже изменился
+        }
+        if (!page) {
+            list.innerHTML = '';
+            fetched = 0;
+        }
+        const shown = data.content.filter((row) => !skip.has(String(item(row).value)));
+        shown.forEach((row) => {
+            const option = item(row);
+            const button = html('<button type="button" class="picker-option">' + esc(option.label) + '</button>');
+            button.addEventListener('click', () => choose(String(option.value), option.label));
+            list.append(button);
+        });
+        fetched += data.content.length;
+        if (page + 1 < data.totalPages) {
+            const more = html('<button type="button" class="picker-more">Показать ещё (осталось '
+                + Math.max(data.totalElements - fetched, 0) + ')</button>');
+            more.addEventListener('click', () => {
+                more.disabled = true;
+                drawPage(page + 1);
+            });
+            list.append(more);
+        } else if (!list.querySelector('.picker-option')) {
+            list.append(html('<div class="picker-empty">Ничего не найдено</div>'));
+        }
+        showList(true);
+    }
+
+    input.addEventListener('input', () => {
+        hidden.value = ''; // текст изменился — прежний выбор к нему не относится
+        text = input.value.trim();
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => drawPage(0), PICKER_DELAY);
+    });
+    input.addEventListener('focus', () => {
+        if (!hidden.value) {
+            drawPage(0);
+        }
+    });
+    input.addEventListener('keydown', (event) => {
+        // открытый список закрывается первым, а не окно, в котором он показан
+        if (event.key === 'Escape' && !list.hidden) {
+            event.preventDefault();
+            showList(false);
+        }
+    });
+    // щелчок мимо списка закрывает его; обработчик снимается сам, когда элемент убран со страницы
+    document.addEventListener('click', function onOutside(event) {
+        if (!root.isConnected) {
+            document.removeEventListener('click', onOutside);
+        } else if (!root.contains(event.target)) {
+            showList(false);
+        }
+    });
+
+    if (preset) {
+        choose(String(preset.value), preset.label);
+    }
+}
+
 /** Модальное окно без формы — для карточек и справок; afterOpen(dialog) вызывается до показа. Разрешается null при закрытии. */
 export function infoDialog({ title, body, wide = false, afterOpen = null }) {
     const dialog = html('<dialog class="modal' + (wide ? ' wide' : '') + '">'
@@ -390,24 +561,6 @@ export function toast(message, kind = 'info', extra = '') {
     const item = html('<div class="toast toast-' + esc(kind) + '"><div>' + esc(message) + '</div>' + extra + '</div>');
     stack.append(item);
     setTimeout(() => item.remove(), 6000);
-}
-
-/** Прямоугольник сообщения на странице: show(kind, message) и hide(). */
-export function messageBox() {
-    const element = html('<div hidden></div>');
-    return {
-        element,
-        /** Показывает сообщение; message — текст или готовая разметка (isHtml = true). */
-        show(kind, message, isHtml = false) {
-            element.innerHTML = alertHtml(kind, isHtml ? message : esc(message));
-            element.hidden = false;
-        },
-        /** Прячет сообщение. */
-        hide() {
-            element.hidden = true;
-            element.innerHTML = '';
-        },
-    };
 }
 
 /** Включает вкладки внутри контейнера: кнопки [data-tab] показывают панели с тем же id. */

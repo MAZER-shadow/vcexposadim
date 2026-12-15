@@ -15,6 +15,8 @@ import ru.se.ifmo.presumption.dbfn.EvidenceFunctionRepository
 import ru.se.ifmo.presumption.dto.ChangeAdmissibilityRequest
 import ru.se.ifmo.presumption.dto.CreateEvidenceRequest
 import ru.se.ifmo.presumption.dto.EvidenceView
+import ru.se.ifmo.presumption.dto.PageRequest
+import ru.se.ifmo.presumption.dto.PageResponse
 import ru.se.ifmo.presumption.dto.RegisterLossRequest
 import ru.se.ifmo.presumption.dto.TransferEvidenceRequest
 import ru.se.ifmo.presumption.exception.BusinessRuleException
@@ -56,12 +58,14 @@ class EvidenceService(
     private val em: EntityManager,
 ) {
 
-    /** Доказательства дела без файлов и передач — для карточки дела. */
+    /** Страница доказательств дела без файлов и передач — вкладка карточки дела. */
     @Transactional(readOnly = true)
-    fun listByCase(caseId: Long): List<EvidenceView> {
-        access.requireRead(cases.getEntity(caseId))
-        val list = evidence.findByCaseIdOrderByReceivedAtDesc(caseId)
-        return mapper.toEvidenceViews(list, cases.caseNumbers(list.map { it.caseId }))
+    fun listByCase(caseId: Long, paging: PageRequest): PageResponse<EvidenceView> {
+        val entity = cases.getEntity(caseId)
+        access.requireRead(entity)
+        val page = evidence.findByCaseIdOrderByReceivedAtDescEvidenceIdDesc(caseId, paging.toPageable())
+        val views = mapper.toEvidenceViews(page.content, mapOf(caseId to entity.caseNumber))
+        return PageResponse(views, page.number, page.size, page.totalElements, page.totalPages)
     }
 
     /** Карточка доказательства: файлы и вся цепочка владения. */

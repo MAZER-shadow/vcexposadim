@@ -5,8 +5,8 @@ import { employees, employeeOptions } from '../data.js';
 import { CASE_STATUS, formatDate, statusOf, toDateInput } from '../format.js';
 import { startPage } from '../shell.js';
 import {
-    badgeHtml, clearForm, dictOptions, esc, field, formDialog, input, linkHtml, loadingHtml, pagination, param, query,
-    select, table, textarea,
+    alertHtml, badgeHtml, clearForm, dictOptions, esc, fallbackPage, field, formDialog, input, linkHtml, loadingHtml, pagination,
+    param, query, select, table, textarea,
 } from '../ui.js';
 
 const PAGE_SIZE = 20;
@@ -49,7 +49,21 @@ startPage(async (ctx) => {
     async function load() {
         const result = document.getElementById('result');
         result.innerHTML = loadingHtml();
-        const data = await get('/api/cases' + query({ ...state, size: PAGE_SIZE }));
+        let data;
+        try {
+            data = await get('/api/cases' + query({ ...state, size: PAGE_SIZE }));
+        } catch (error) {
+            result.innerHTML = alertHtml('error', esc(error.message));
+            return;
+        }
+        // запрошенной страницы уже нет — записей стало меньше: список уходит на последнюю существующую
+        const fallback = fallbackPage(data);
+        if (fallback !== null) {
+            state.page = fallback;
+            saveState();
+            await load();
+            return;
+        }
         result.innerHTML = '';
         result.append(table([
             { title: 'Номер', cell: (item) => linkHtml('/case.html?id=' + item.id, item.caseNumber) },

@@ -14,11 +14,14 @@ import java.time.LocalDate
 /** Уведомления о сроках и хранении (таблица этапа 2). */
 interface NotificationRepository : JpaRepository<Notification, Long> {
 
-    /** Непрочитанные уведомления сотрудника, свежие сверху. */
-    fun findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDesc(employeeId: Long): List<Notification>
+    /** Непрочитанные уведомления сотрудника постранично, свежие сверху. */
+    fun findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDescNotificationIdDesc(employeeId: Long, pageable: Pageable): Page<Notification>
 
-    /** Все уведомления сотрудника постранично. */
-    fun findByRecipientEmployeeIdOrderByCreatedAtDesc(employeeId: Long, pageable: Pageable): Page<Notification>
+    /** Все уведомления сотрудника постранично, свежие сверху. */
+    fun findByRecipientEmployeeIdOrderByCreatedAtDescNotificationIdDesc(employeeId: Long, pageable: Pageable): Page<Notification>
+
+    /** Число непрочитанных уведомлений сотрудника — для счётчика в интерфейсе. */
+    fun countByRecipientEmployeeIdAndReadAtIsNull(employeeId: Long): Long
 
     /** Уже отправлено ли сотруднику уведомление с такой темой о доказательстве — защита от повторов (FR-11). */
     fun existsByEvidenceIdAndRecipientEmployeeIdAndSubject(evidenceId: Long, employeeId: Long, subject: String): Boolean
@@ -27,11 +30,14 @@ interface NotificationRepository : JpaRepository<Notification, Long> {
 /** Уведомления сотрудникам о заседаниях («Приложение Б» отчёта этапа 1). */
 interface UserNotificationRepository : JpaRepository<UserNotification, Long> {
 
-    /** Непрочитанные уведомления сотрудника, свежие сверху. */
-    fun findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDesc(employeeId: Long): List<UserNotification>
+    /** Непрочитанные уведомления сотрудника постранично, свежие сверху. */
+    fun findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDescIdDesc(employeeId: Long, pageable: Pageable): Page<UserNotification>
 
-    /** Все уведомления сотрудника постранично. */
-    fun findByRecipientEmployeeIdOrderByCreatedAtDesc(employeeId: Long, pageable: Pageable): Page<UserNotification>
+    /** Все уведомления сотрудника постранично, свежие сверху. */
+    fun findByRecipientEmployeeIdOrderByCreatedAtDescIdDesc(employeeId: Long, pageable: Pageable): Page<UserNotification>
+
+    /** Число непрочитанных уведомлений сотрудника — для счётчика в интерфейсе. */
+    fun countByRecipientEmployeeIdAndReadAtIsNull(employeeId: Long): Long
 }
 
 /**
@@ -55,25 +61,25 @@ interface ArchiveRecordRepository : CrudRepository<ArchiveRecord, Long> {
 
     /** Архивная запись дела. */
     fun findByCaseId(caseId: Long): ArchiveRecord?
-
-    /** Архивные записи по номерам — чтобы открыть карточку дела из результатов поиска. */
-    fun findByArchiveNumberIn(archiveNumbers: Collection<String>): List<ArchiveRecord>
 }
 
 /**
  * Журнал аудита. Пишется только триггерами, и записи нельзя изменить —
  * у репозитория только методы чтения.
+ *
+ * Везде второй ключ сортировки — идентификатор записи: у строк одной транзакции
+ * время создания совпадает, и без него страница могла бы повторить или потерять строку.
  */
 interface AuditLogRepository : CrudRepository<AuditLogEntry, Long> {
 
     /** Действия одного сотрудника, свежие сверху. */
-    fun findByEmployeeIdOrderByCreatedAtDesc(employeeId: Long, pageable: Pageable): Page<AuditLogEntry>
+    fun findByEmployeeIdOrderByCreatedAtDescAuditIdDesc(employeeId: Long, pageable: Pageable): Page<AuditLogEntry>
 
     /** История одного объекта — например, изменений доказательства в его карточке (FR-09). */
-    fun findByEntityNameAndEntityIdOrderByCreatedAtDesc(entityName: String, entityId: Long, pageable: Pageable): Page<AuditLogEntry>
+    fun findByEntityNameAndEntityIdOrderByCreatedAtDescAuditIdDesc(entityName: String, entityId: Long, pageable: Pageable): Page<AuditLogEntry>
 
     /** Действия одного сотрудника с одним объектом — история объекта для сотрудника без прав администратора. */
-    fun findByEntityNameAndEntityIdAndEmployeeIdOrderByCreatedAtDesc(
+    fun findByEntityNameAndEntityIdAndEmployeeIdOrderByCreatedAtDescAuditIdDesc(
         entityName: String,
         entityId: Long,
         employeeId: Long,
@@ -81,5 +87,5 @@ interface AuditLogRepository : CrudRepository<AuditLogEntry, Long> {
     ): Page<AuditLogEntry>
 
     /** Весь журнал, свежие сверху — только для администратора. */
-    fun findAllByOrderByCreatedAtDesc(pageable: Pageable): Page<AuditLogEntry>
+    fun findAllByOrderByCreatedAtDescAuditIdDesc(pageable: Pageable): Page<AuditLogEntry>
 }

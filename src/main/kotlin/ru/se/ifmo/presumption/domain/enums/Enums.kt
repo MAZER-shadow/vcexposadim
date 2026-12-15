@@ -22,11 +22,6 @@ enum class RoleCode(override val code: String) : Coded {
     COURT_CLERK("COURT_CLERK"),
     EVIDENCE_OFFICER("EVIDENCE_OFFICER"),
     ADMIN("ADMIN");
-
-    companion object {
-        /** Роль по коду из базы или `null`, если код неизвестен. */
-        fun fromCode(code: String): RoleCode? = entries.firstOrNull { it.code == code }
-    }
 }
 
 /** Стадии дела из отчёта этапа 1: регистрация, расследование, передача в суд, рассмотрение, завершение, архивирование. */
@@ -37,15 +32,6 @@ enum class CaseStatusCode(override val code: String) : Coded {
     HEARING("hearing"),
     COMPLETED("completed"),
     ARCHIVED("archived");
-}
-
-/** Процессуальная роль лица в деле. Сам по себе статус не означает виновности (FR-23). */
-enum class ProceduralRoleCode(override val code: String) : Coded {
-    SUSPECT("suspect"),
-    ACCUSED("accused"),
-    VICTIM("victim"),
-    WITNESS("witness"),
-    OTHER("other");
 }
 
 /** Состояния заседания из отчёта этапа 1: запланировано, подтверждено, проведено, перенесено, отменено. */

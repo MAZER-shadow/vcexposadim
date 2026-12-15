@@ -16,8 +16,9 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.multipart.MultipartFile
 import ru.se.ifmo.presumption.dto.ArchiveRecordView
+import ru.se.ifmo.presumption.dto.ArchiveRowView
 import ru.se.ifmo.presumption.dto.ArchiveSearchRequest
-import ru.se.ifmo.presumption.dto.ArchiveSearchResultView
+import ru.se.ifmo.presumption.dto.PageResponse
 import ru.se.ifmo.presumption.dto.RegisterVerdictRequest
 import ru.se.ifmo.presumption.dto.StatisticsView
 import ru.se.ifmo.presumption.dto.VerdictView
@@ -75,10 +76,11 @@ class ArchiveController(
     /** Поиск по архиву. */
     @Operation(
         summary = "Поиск по архиву (FR-20)",
-        description = "Все фильтры комбинируются; поиск выполняет функция этапа 2 fn_search_archive",
+        description = "Все фильтры комбинируются; поиск выполняет функция этапа 2 fn_search_archive. " +
+            "Результат — страница: сотрудник видит только дела, которые вправе читать",
     )
     @GetMapping("/archive")
-    fun search(@ParameterObject request: ArchiveSearchRequest): ArchiveSearchResultView = archive.search(request)
+    fun search(@ParameterObject request: ArchiveSearchRequest): PageResponse<ArchiveRowView> = archive.search(request)
 
     /** Статистика по судьям за период. */
     @Operation(summary = "Статистика по судьям (FR-21)", description = "Число дел, доли исходов и средний срок наказания")

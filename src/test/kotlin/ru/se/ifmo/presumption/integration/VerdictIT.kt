@@ -14,6 +14,7 @@ import ru.se.ifmo.presumption.dto.CaseView
 import ru.se.ifmo.presumption.dto.ChangeCaseStatusRequest
 import ru.se.ifmo.presumption.dto.CreatePersonRequest
 import ru.se.ifmo.presumption.dto.LinkPersonRequest
+import ru.se.ifmo.presumption.dto.PageRequest
 import ru.se.ifmo.presumption.dto.RegisterVerdictRequest
 import ru.se.ifmo.presumption.exception.ApiException
 import ru.se.ifmo.presumption.exception.BusinessRuleException
@@ -228,14 +229,14 @@ class VerdictIT : ScenarioTest() {
             persons.linkToCase(case.id, LinkPersonRequest(person.id, "suspect"))
             person.id
         }
-        val before = persons.personCaseStatus(personId).first { it.caseId == case.id }
+        val before = persons.personCaseStatus(personId, PageRequest()).content.first { it.caseId == case.id }
         assertEquals("suspect", before.proceduralRoleCode)
         assertNull(before.courtOutcome, "до приговора итог суда не определён (FR-23)")
 
         asEmployee(TestFixtures.CLERK) { cases.changeStatus(case.id, ChangeCaseStatusRequest("hearing")) }
         verdicts.register(case.id, RegisterVerdictRequest(LocalDate.now(), "acquittal", "Оправдан"), null)
 
-        val after = persons.personCaseStatus(personId).first { it.caseId == case.id }
+        val after = persons.personCaseStatus(personId, PageRequest()).content.first { it.caseId == case.id }
         assertEquals("suspect", after.proceduralRoleCode, "процессуальный статус лица приговор не меняет")
         assertEquals("acquittal", after.courtOutcome, "итог суда хранится отдельным полем")
         assertNotNull(after.verdictDate)

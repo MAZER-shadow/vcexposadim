@@ -8,7 +8,6 @@ import ru.se.ifmo.presumption.dbfn.HearingFunctionRepository
 import ru.se.ifmo.presumption.domain.entity.Hearing
 import ru.se.ifmo.presumption.domain.entity.HearingDocument
 import ru.se.ifmo.presumption.domain.entity.HearingHistory
-import ru.se.ifmo.presumption.domain.entity.HearingParticipant
 import ru.se.ifmo.presumption.domain.entity.HearingParticipantId
 import ru.se.ifmo.presumption.domain.enums.AttendanceStatus
 import ru.se.ifmo.presumption.domain.enums.HearingStatus
@@ -18,6 +17,7 @@ import ru.se.ifmo.presumption.dto.CancelHearingRequest
 import ru.se.ifmo.presumption.dto.HearingFilter
 import ru.se.ifmo.presumption.dto.HearingResultRequest
 import ru.se.ifmo.presumption.dto.HearingView
+import ru.se.ifmo.presumption.dto.PageRequest
 import ru.se.ifmo.presumption.dto.PageResponse
 import ru.se.ifmo.presumption.dto.PlanHearingRequest
 import ru.se.ifmo.presumption.dto.RescheduleHearingRequest
@@ -91,12 +91,14 @@ class HearingService(
         return mapper.toHearingView(hearing, caseNumberOf(hearing))
     }
 
-    /** Заседания дела в хронологическом порядке — для карточки дела (FR-18). */
+    /** Страница заседаний дела в хронологическом порядке — вкладка карточки дела (FR-18). */
     @Transactional(readOnly = true)
-    fun listByCase(caseId: Long): List<HearingView> {
-        access.requireRead(cases.getEntity(caseId))
-        val list = hearings.findByCaseIdOrderByStartsAtAsc(caseId)
-        return mapper.toHearingViews(list, cases.caseNumbers(list.map { it.caseId }))
+    fun listByCase(caseId: Long, paging: PageRequest): PageResponse<HearingView> {
+        val entity = cases.getEntity(caseId)
+        access.requireRead(entity)
+        val page = hearings.findByCaseIdOrderByStartsAtAscHearingIdAsc(caseId, paging.toPageable())
+        val views = mapper.toHearingViews(page.content, mapOf(caseId to entity.caseNumber))
+        return PageResponse(views, page.number, page.size, page.totalElements, page.totalPages)
     }
 
     /**
@@ -301,7 +303,9 @@ class HearingService(
 
     private fun pageOf(rows: List<Hearing>, filter: HearingFilter): PageResponse<HearingView> {
         val pageable = filter.paging().toPageable()
-        val page = rows.drop(pageable.pageNumber * pageable.pageSize).take(pageable.pageSize)
+        // та же сортировка, что в запросе календаря: начало, затем идентификатор
+        val ordered = rows.sortedWith(compareBy<Hearing> { it.startsAt }.thenBy { it.hearingId })
+        val page = ordered.drop(pageable.pageNumber * pageable.pageSize).take(pageable.pageSize)
         val totalPages = if (rows.isEmpty()) 0 else (rows.size + pageable.pageSize - 1) / pageable.pageSize
         return PageResponse(mapper.toHearingViews(page, cases.caseNumbers(page.map { it.caseId })), pageable.pageNumber, pageable.pageSize, rows.size.toLong(), totalPages)
     }

@@ -123,6 +123,8 @@ step "0.18 POST /api/admin/accounts (пароль короче 6 символо�
 step "0.19 GET  /api/admin/accounts"; call admin GET "/api/admin/accounts?size=50"; check 200 '"totalElements":9'
 step "0.20 GET  /api/employees?query=сорокин"; call admin GET "/api/employees?query=$(enc сорокин)"; check 200 'Сорокин Андрей Ильич'
 step "0.21 GET  /api/employees/$SOROKIN"; call admin GET /api/employees/$SOROKIN; check 200 '"departmentName":"Следственное управление"'
+step "0.22 GET  /api/employees?ids=$SOROKIN,$FEDOROV (запрошенные сотрудники — для названий в журнале)"; call admin GET "/api/employees?ids=$SOROKIN,$FEDOROV"; check 200 '"totalElements":2' '"login":"sorokin"' '"login":"fedorov"'
+step "0.23 GET  /api/admin/accounts?query=$(enc фёдоров) (поиск до разбиения на страницы)"; call admin GET "/api/admin/accounts?query=$(enc фёдоров)&size=1"; check 200 '"totalElements":1' '"lastName":"Фёдоров"'
 
 # ---------------------------------------------------------------- 1
 header "1. Следователь sorokin: лица, дело, сроки, стадии"
@@ -145,7 +147,8 @@ step "1.11 POST /api/cases/$CASE/persons (свидетель)"; call sorokin POS
 step "1.12 POST /api/cases/$CASE/persons (второй свидетель)"; call sorokin POST /api/cases/$CASE/persons "{\"personId\":$WITNESS2,\"proceduralRoleCode\":\"witness\"}"; check 201 '"proceduralRoleCode":"witness"'
 step "1.13 POST /api/cases/$CASE/persons (повторная связь)"; call sorokin POST /api/cases/$CASE/persons "{\"personId\":$WITNESS,\"proceduralRoleCode\":\"witness\"}"; check 409 'уже участвует'
 step "1.14 POST /api/cases/$CASE/persons/$WITNESS2/unlink (роль свидетеля закрыта)"; call sorokin POST /api/cases/$CASE/persons/$WITNESS2/unlink "{\"proceduralRoleCode\":\"witness\",\"validTo\":\"$TODAY\"}"; check 200 "\"validTo\":\"$TODAY\""
-step "1.15 GET  /api/cases/$CASE/persons"; call sorokin GET /api/cases/$CASE/persons; check 200 '"proceduralRoleCode":"witness"' '"validTo":"'
+step "1.15 GET  /api/cases/$CASE/persons (страница участников)"; call sorokin GET /api/cases/$CASE/persons; check 200 '"totalElements":4' '"proceduralRoleCode":"witness"' '"validTo":"'
+step "1.15a GET /api/cases/$CASE/persons?page=1&size=3 (вторая страница вкладки)"; call sorokin GET "/api/cases/$CASE/persons?page=1&size=3"; check 200 '"page":1' '"size":3' '"totalElements":4' '"totalPages":2'
 step "1.16 POST /api/cases/$CASE/deadlines (расследование)"; call sorokin POST /api/cases/$CASE/deadlines "{\"deadlineType\":\"investigation\",\"dueAt\":\"$(date -v+30d +%F)T09:00:00$TZ3\",\"description\":\"Срок предварительного расследования (ст. 162 УПК РФ)\"}"; check 201 '"status":"open"'
 DEADLINE=$(j "d['id']")
 step "1.17 POST /api/cases/$CASE/deadlines (судебное разбирательство)"; call sorokin POST /api/cases/$CASE/deadlines "{\"deadlineType\":\"court\",\"dueAt\":\"$(date -v+60d +%F)T09:00:00$TZ3\",\"description\":\"Срок судебного разбирательства\"}"; check 201 '"status":"open"'
@@ -155,28 +158,33 @@ DEADLINE3=$(j "d['id']")
 step "1.19 POST /api/deadlines/$DEADLINE2/complete"; call sorokin POST /api/deadlines/$DEADLINE2/complete; check 200 '"status":"completed"'
 step "1.20 POST /api/deadlines/$DEADLINE3/cancel"; call sorokin POST /api/deadlines/$DEADLINE3/cancel; check 200 '"status":"cancelled"'
 step "1.21 POST /api/deadlines/$DEADLINE2/cancel (срок уже закрыт)"; call sorokin POST /api/deadlines/$DEADLINE2/cancel; check 422 'Срок уже закрыт'
-step "1.22 GET  /api/cases/$CASE/deadlines"; call sorokin GET /api/cases/$CASE/deadlines; check 200 '"status":"completed"' '"status":"cancelled"' '"status":"open"'
-step "1.23 GET  /api/cases/$CASE (карточка дела)"; call sorokin GET /api/cases/$CASE; check 200 '"persons"' '"deadlines"' '"statusHistory"'
+step "1.22 GET  /api/cases/$CASE/deadlines (страница сроков)"; call sorokin GET /api/cases/$CASE/deadlines; check 200 '"totalElements":3' '"status":"completed"' '"status":"cancelled"' '"status":"open"'
+step "1.22a GET /api/cases/$CASE/deadlines?size=2 (страница короче списка)"; call sorokin GET "/api/cases/$CASE/deadlines?size=2"; check 200 '"page":0' '"size":2' '"totalElements":3' '"totalPages":2'
+step "1.23 GET  /api/cases/$CASE (карточка дела: числа для ярлыков вкладок, без списков)"; call sorokin GET /api/cases/$CASE; check 200 '"counts":{"persons":4,"deadlines":3,"evidence":0,"hearings":0}' '"statusHistory"' '"prosecutorAssignment":null'
 step "1.24 POST /api/cases/$CASE/status (перескок: registered -> hearing)"; call sorokin POST /api/cases/$CASE/status '{"statusCode":"hearing"}'; check 422 'registered -> hearing' 'Допустимый следующий статус: investigation'
 step "1.25 POST /api/cases/$CASE/status (расследование)"; call sorokin POST /api/cases/$CASE/status '{"statusCode":"investigation"}'; check 200 '"statusCode":"investigation"'
 step "1.26 POST /api/cases (повторный номер)"; call sorokin POST /api/cases "{\"caseNumber\":\"P-$Y-0101\",\"articleCode\":\"158.1\",\"categoryCode\":\"THEFT\"}"; check 409 'уже зарегистрировано'
 step "1.27 POST /api/cases (пустой номер)"; call sorokin POST /api/cases '{"caseNumber":"","articleCode":"158.1","categoryCode":"THEFT"}'; check 400 '"caseNumber"'
 step "1.28 GET  /api/cases?query=P-$Y-0101"; call sorokin GET "/api/cases?query=P-$Y-0101"; check 200 '"totalElements":1'
-step "1.29 GET  /api/persons/$SUSPECT/cases (до приговора)"; call sorokin GET /api/persons/$SUSPECT/cases; check 200 '"proceduralRole":"Подозреваемый"' '"courtOutcome":null'
+step "1.28a GET /api/cases?ids=$CASE (запрошенные дела — для названий в журнале)"; call sorokin GET "/api/cases?ids=$CASE"; check 200 '"totalElements":1' "\"caseNumber\":\"P-$Y-0101\""
+step "1.29 GET  /api/persons/$SUSPECT/cases (до приговора; страница дел лица)"; call sorokin GET /api/persons/$SUSPECT/cases; check 200 '"totalElements":1' '"proceduralRole":"Подозреваемый"' '"courtOutcome":null'
+step "1.29a GET /api/persons?ids=$SUSPECT,$VICTIM (запрошенные лица)"; call sorokin GET "/api/persons?ids=$SUSPECT,$VICTIM"; check 200 '"totalElements":2'
 step "1.30 PATCH /api/cases/$CASE (уточнить описание)"; call sorokin PATCH /api/cases/$CASE "{\"articleCode\":\"158.1\",\"categoryCode\":\"THEFT\",\"investigationDeadline\":\"$(date -v+30d +%F)\",\"shortDescription\":\"Кража имущества из квартиры, ч. 2 (с причинением значительного ущерба)\"}"; check 200 'значительного ущерба'
 step "1.31 POST /api/cases/$CASE/status (передача в суд)"; call sorokin POST /api/cases/$CASE/status '{"statusCode":"transferred_to_court"}'; check 200 '"statusCode":"transferred_to_court"'
 step "1.32 GET  /api/cases/$CASE/history"; call sorokin GET /api/cases/$CASE/history; check 200 '"newStatusCode":"transferred_to_court"'
-step "1.33 GET  /api/cases/$CASE/evidence (пока пусто)"; call sorokin GET /api/cases/$CASE/evidence; check 200 '[]'
+step "1.33 GET  /api/cases/$CASE/evidence (пока пусто)"; call sorokin GET /api/cases/$CASE/evidence; check 200 '"content":[]' '"totalElements":0'
 
 # ---------------------------------------------------------------- 2
 header "2. Прокурорский руководитель belova: профиль и назначение прокурора"
 step "2.1 POST /api/auth/login {prohorova}"; login prohorova $PW; check 200
 step "2.2 GET  /api/cases/$CASE/prosecutor-candidates (прокурором — отказ)"; call prohorova GET /api/cases/$CASE/prosecutor-candidates; check 403 '"FORBIDDEN"'
 step "2.3 POST /api/auth/login {belova}"; login belova $PW; check 200
-step "2.4 GET  /api/prosecutors (профилей ещё нет)"; call belova GET /api/prosecutors; check 200 '[]'
+step "2.4 GET  /api/prosecutors (профилей ещё нет; ответ — страница)"; call belova GET /api/prosecutors; check 200 '"content":[]' '"totalElements":0'
+step "2.4a GET  /api/employees?role=PROSECUTOR (справочник отбирает сервер)"; call belova GET "/api/employees?role=PROSECUTOR"; check 200 '"totalElements":1' '"login":"prohorova"'
 step "2.5 PUT  /api/prosecutors/$SOROKIN/profile (следователю — отказ)"; call belova PUT /api/prosecutors/$SOROKIN/profile '{"maxActiveCases":10,"available":true,"categoryCodes":[]}'; check 400 'ролью PROSECUTOR'
 step "2.6 PUT  /api/prosecutors/$PROHOROVA/profile"; call belova PUT /api/prosecutors/$PROHOROVA/profile '{"maxActiveCases":10,"available":true,"specializationNote":"Дела о хищениях и мошенничестве","categoryCodes":["THEFT","FRAUD"]}'; check 200 '"maxActiveCases":10' '"THEFT"'
-step "2.7 GET  /api/prosecutors"; call belova GET /api/prosecutors; check 200 'Прохорова Вера'
+step "2.7 GET  /api/prosecutors (страница профилей)"; call belova GET "/api/prosecutors?size=1"; check 200 '"page":0' '"size":1' '"totalElements":1' '"totalPages":1' 'Прохорова Вера'
+step "2.7a GET  /api/prosecutors?query=$(enc прохор) (поиск до разбиения на страницы)"; call belova GET "/api/prosecutors?query=$(enc прохор)&size=1"; check 200 '"totalElements":1' 'Прохорова Вера'
 step "2.8 GET  /api/prosecutors/$PROHOROVA"; call belova GET /api/prosecutors/$PROHOROVA; check 200 '"available":true' '"categories"'
 step "2.9 GET  /api/cases/$CASE/prosecutor-candidates"; call belova GET /api/cases/$CASE/prosecutor-candidates; check 200 '"recommended"' '"specializationMatch":true'
 step "2.10 POST /api/cases/$CASE/prosecutor (не первый кандидат и без причины)"; call belova POST /api/cases/$CASE/prosecutor "{\"prosecutorId\":$JUDGE}"; check 400 'укажите причину'
@@ -198,7 +206,7 @@ step "3.8 POST /api/evidences/$EVID/transfers (следователь -> сот�
 step "3.9 POST /api/evidences/$EVID/transfers (прежним держателем — конфликт)"; call sorokin POST /api/evidences/$EVID/transfers "{\"toEmployeeId\":$FEDOROV,\"toLocation\":\"Комната хранения № 2\"}"; check 409 'только текущий держатель'
 step "3.10 GET  /api/evidences/$EVID (карточка с цепочкой владения)"; call sorokin GET /api/evidences/$EVID; check 200 '"transfers"' 'Фёдоров Игорь'
 step "3.11 GET  /api/evidences/$EVID/history (действия следователя с доказательством)"; call sorokin GET /api/evidences/$EVID/history; check 200 '"entityName":"evidences"' '"INSERT"'
-step "3.12 GET  /api/cases/$CASE/evidence"; call sorokin GET /api/cases/$CASE/evidence; check 200 '"evidenceTypeName"'
+step "3.12 GET  /api/cases/$CASE/evidence (страница доказательств)"; call sorokin GET /api/cases/$CASE/evidence; check 200 '"totalElements":1' '"evidenceTypeName"' '"fileCount":1'
 step "3.13 POST /api/auth/login {fedorov}"; login fedorov $PW; check 200
 step "3.14 POST /api/evidences (сотрудник хранения регистрирует вещество)"; call fedorov POST /api/evidences "{\"caseId\":$CASE,\"evidenceTypeCode\":\"physical\",\"description\":\"Нож складной, изъят при осмотре места происшествия\",\"location\":\"Комната хранения № 2, стеллаж 4, ящик 7\",\"storageExpiresAt\":\"$(date -v+365d +%F)\"}"; check 201 '"registeredByName":"Фёдоров Игорь"' "\"currentCustodianId\":$FEDOROV"
 step "3.15 POST /api/evidences/$EVID/loss (утеря при хранении)"; call fedorov POST /api/evidences/$EVID/loss '{"note":"Нарушена упаковка при перевозке, ведётся служебная проверка"}'; check 200 '"lost":true'
@@ -208,10 +216,11 @@ step "3.18 GET  /api/alerts?unread=true (держателю пришло уве�
 ALERT=$(j "d['content'][0]['id']")
 step "3.19 PATCH /api/alerts/$ALERT/read"; call fedorov PATCH /api/alerts/$ALERT/read; check 204
 step "3.20 GET  /api/alerts?unread=true (после прочтения)"; call fedorov GET "/api/alerts?unread=true"; check 200 '"totalElements":0'
+step "3.20a GET  /api/alerts/unread-count (счётчик непрочитанных напоминаний)"; call fedorov GET /api/alerts/unread-count; check 200 '"count":0'
 step "3.21 POST /api/auth/login {morozov}"; login morozov $PW; check 200
 step "3.22 POST /api/evidences (чужое дело — отказ)"; call morozov POST /api/evidences "{\"caseId\":$CASE,\"evidenceTypeCode\":\"photo\",\"description\":\"Фотографии\",\"location\":\"Сейф 1\"}"; check 403 'Менять доказательства этого дела'
 step "3.23 GET  /api/evidences/$EVID (чужое дело — отказ)"; call morozov GET /api/evidences/$EVID; check 403 'Нет доступа к делу'
-step "3.24 GET  /api/persons/$SUSPECT/cases (чужое дело скрыто)"; call morozov GET /api/persons/$SUSPECT/cases; check 200 '[]'
+step "3.24 GET  /api/persons/$SUSPECT/cases (чужое дело скрыто)"; call morozov GET /api/persons/$SUSPECT/cases; check 200 '"content":[]' '"totalElements":0'
 
 # ---------------------------------------------------------------- 4
 header "4. Заседания: планирование, конфликты, явка, перенос, отмена, итог"
@@ -235,7 +244,8 @@ step "4.15 PUT  /api/hearings/$HEARING/attendance/$WITNESS (недопустим
 step "4.16 POST /api/hearings/$HEARING/reschedule (перенос)"; call gromova POST /api/hearings/$HEARING/reschedule "{\"startsAt\":\"${D2}T13:00:00$TZ3\",\"endsAt\":\"${D2}T14:00:00$TZ3\",\"reason\":\"Судья занят в другом процессе\"}"; check 200 '"status":"postponed"' "\"startsAt\":\"${D2}T10:00:00Z\""
 step "4.17 GET  /api/hearings/$HEARING"; call gromova GET /api/hearings/$HEARING; check 200 '"status":"postponed"' '"resultSummary":null'
 step "4.18 GET  /api/hearings?from=…&to=… (календарь)"; call gromova GET "/api/hearings?from=${TODAY}T00:00:00Z&to=$(date -v+30d +%F)T00:00:00Z"; check 200 '"totalElements":2'
-step "4.19 GET  /api/cases/$CASE/hearings"; call gromova GET /api/cases/$CASE/hearings; check 200 "\"caseNumber\":\"P-$Y-0101\""
+step "4.19 GET  /api/cases/$CASE/hearings (страница заседаний)"; call gromova GET /api/cases/$CASE/hearings; check 200 '"totalElements":2' "\"caseNumber\":\"P-$Y-0101\""
+step "4.19a GET /api/cases/$CASE/hearings?size=1 (вторая страница вкладки)"; call gromova GET "/api/cases/$CASE/hearings?page=1&size=1"; check 200 '"page":1' '"totalElements":2' '"totalPages":2'
 step "4.20 POST /api/hearings/$HEARING2/cancel"; call gromova POST /api/hearings/$HEARING2/cancel '{"reason":"Отменено по распоряжению председателя суда"}'; check 200 '"status":"cancelled"'
 step "4.21 POST /api/hearings (то же время и зал после отмены — слот свободен)"; call gromova POST /api/hearings "{\"caseId\":$CASE,\"judgeId\":$JUDGE2,\"courtroomId\":2,\"startsAt\":\"${D1}T15:00:00$TZ3\",\"endsAt\":\"${D1}T16:00:00$TZ3\"}"; check 201 '"status":"scheduled"'
 HEARING3=$(j "d['id']")
@@ -261,7 +271,7 @@ step "4.32 POST /api/hearings/$HEARING/result (повторно)"; call lebedev 
 step "4.33 POST /api/hearings/$HEARING/documents (протокол заседания)"; upload lebedev /api/hearings/$HEARING/documents "$DIR/scan.pdf"; check 201 '"originalName":"scan.pdf"'
 DOC=$(j "[x['id'] for x in d['documents']][-1]")
 step "4.34 GET  /api/hearings/documents/$DOC (скачать документ)"; download lebedev /api/hearings/documents/$DOC; check 200 '"httpCode":200'
-step "4.35 GET  /api/cases/$CASE (дело перешло в статус hearing)"; call lebedev GET /api/cases/$CASE; check 200 '"statusCode":"hearing"' '"prosecutorAssignment"'
+step "4.35 GET  /api/cases/$CASE (дело перешло в статус hearing; ярлыки вкладок считают записи)"; call lebedev GET /api/cases/$CASE; check 200 '"statusCode":"hearing"' '"prosecutorAssignment"' '"counts":{"persons":4,"deadlines":3,"evidence":2,"hearings":3}'
 
 # ---------------------------------------------------------------- 5
 header "5. Приговор и архив"
@@ -277,10 +287,11 @@ step "5.9 GET  /api/cases/$CASE/history (вся цепочка статусов)
 step "5.10 POST /api/cases/$CASE/verdict (повторно)"; upload lebedev "/api/cases/$CASE/verdict" "$DIR/scan.pdf" "{\"verdictDate\":\"$TODAY\",\"outcome\":\"acquittal\",\"summary\":\"Повторно\"}"; check 422 'статус hearing'
 step "5.11 GET  /api/persons/$SUSPECT/cases (FR-23: статус лица не изменился)"; call lebedev GET /api/persons/$SUSPECT/cases; check 200 '"proceduralRoleCode":"suspect"' '"courtOutcome":"conviction"'
 step "5.12 GET  /api/archive?year=$Y"; call lebedev GET "/api/archive?year=$Y"; check 200 "ARC-$Y-000001"
-step "5.13 GET  /api/archive?outcome=conviction&minMonths=12"; call lebedev GET "/api/archive?outcome=conviction&minMonths=12"; check 200 "\"caseNumber\":\"P-$Y-0101\""
-step "5.14 GET  /api/archive?outcome=conviction&maxMonths=12 (срок больше — пусто)"; call lebedev GET "/api/archive?outcome=conviction&maxMonths=12"; check 200 '"rows":[]' 'ничего не найдено'
+step "5.13 GET  /api/archive?outcome=conviction&minMonths=12 (ответ — страница)"; call lebedev GET "/api/archive?outcome=conviction&minMonths=12"; check 200 '"totalElements":1' "\"caseNumber\":\"P-$Y-0101\""
+step "5.14 GET  /api/archive?outcome=conviction&maxMonths=12 (срок больше — пусто)"; call lebedev GET "/api/archive?outcome=conviction&maxMonths=12"; check 200 '"content":[]' '"totalElements":0'
 step "5.15 GET  /api/archive?minMonths=120&maxMonths=12"; call lebedev GET "/api/archive?minMonths=120&maxMonths=12"; check 400 'больше максимального'
-step "5.16 GET  /api/archive?outcome=acquittal"; call lebedev GET "/api/archive?outcome=acquittal"; check 200 'ничего не найдено'
+step "5.16 GET  /api/archive?outcome=acquittal"; call lebedev GET "/api/archive?outcome=acquittal"; check 200 '"content":[]'
+step "5.16a GET  /api/cases?statusCode=transferred_to_court,hearing,archived&query=P-$Y-0101 (несколько статусов в фильтре)"; call lebedev GET "/api/cases?statusCode=transferred_to_court,hearing,archived&query=P-$Y-0101"; check 200 '"totalElements":1' '"statusCode":"archived"'
 step "5.17 GET  /api/statistics?from=$Y-01-01&to=$Y-12-31"; call lebedev GET "/api/statistics?from=$Y-01-01&to=$Y-12-31"; check 200 '"totalCases":1' '"convictions":1' '"averageImprisonmentMonths":24.0'
 step "5.18 POST /api/auth/login {gromova}"; login gromova $PW; check 200
 step "5.19 POST /api/cases/$CASE/status (в архив вручную — нельзя)"; call gromova POST /api/cases/$CASE/status '{"statusCode":"archived"}'; check 422 'вместе с регистрацией итогового приговора'
@@ -292,6 +303,8 @@ header "6. Доступ по ролям, аудит, блокировка, се�
 step "6.1 POST /api/auth/login {morozov}"; login morozov $PW; check 200
 step "6.2 GET  /api/cases/$CASE (чужой следователь — отказ)"; call morozov GET /api/cases/$CASE; check 403 'Нет доступа к делу'
 step "6.3 GET  /api/cases?size=200 (в реестре чужих дел нет)"; call morozov GET "/api/cases?size=200"; check 200 '"totalElements":0'
+step "6.3a GET  /api/cases?ids=$CASE (чужое дело не открывается и по идентификатору)"; call morozov GET "/api/cases?ids=$CASE"; check 200 '"content":[]' '"totalElements":0'
+step "6.3b GET  /api/archive (поиск по архиву видит только свои дела)"; call morozov GET "/api/archive"; check 200 '"content":[]' '"totalElements":0'
 step "6.4 POST /api/auth/login {prohorova}"; login prohorova $PW; check 200
 step "6.5 GET  /api/cases/$CASE (назначенный прокурор читает дело)"; call prohorova GET /api/cases/$CASE; check 200 '"statusCode":"archived"'
 step "6.6 GET  /api/cases/$CASE/prosecutor/history"; call prohorova GET /api/cases/$CASE/prosecutor/history; check 200 'Прохорова Вера'
@@ -307,6 +320,8 @@ step "6.15 GET  /api/audit?size=200 (администратор видит ве�
 step "6.16 PUT  /api/admin/accounts/$MOROZOV/roles (добавлена роль сотрудника хранения)"; call admin PUT /api/admin/accounts/$MOROZOV/roles '{"roles":["INVESTIGATOR","EVIDENCE_OFFICER"]}'; check 200 '"EVIDENCE_OFFICER"'
 step "6.17 GET  /api/cases/$CASE (та же сессия: новая роль действует сразу)"; call morozov GET /api/cases/$CASE; check 200 '"statusCode":"archived"'
 step "6.18 POST /api/admin/accounts/$MOROZOV/block"; call admin POST /api/admin/accounts/$MOROZOV/block '{"blocked":true}'; check 200 '"active":false'
+step "6.18a GET  /api/employees?ids=$MOROZOV (заблокированный не попадает в справочник для форм)"; call admin GET "/api/employees?ids=$MOROZOV"; check 200 '"content":[]' '"totalElements":0'
+step "6.18b GET  /api/admin/accounts?ids=$MOROZOV (а среди учётных записей находится)"; call admin GET "/api/admin/accounts?ids=$MOROZOV"; check 200 '"totalElements":1' '"active":false'
 step "6.19 GET  /api/cases (заблокированный: сессия больше не действует)"; call morozov GET /api/cases; check 401 '"UNAUTHENTICATED"'
 step "6.20 POST /api/auth/login (заблокированный)"; login morozov $PW; check 401
 step "6.21 GET  /api/cases (без входа)"; anon GET /api/cases; check 401 'Требуется вход в систему'

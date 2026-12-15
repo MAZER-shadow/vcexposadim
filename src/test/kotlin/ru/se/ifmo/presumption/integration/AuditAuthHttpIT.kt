@@ -25,7 +25,9 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import ru.se.ifmo.presumption.domain.enums.RoleCode
 import ru.se.ifmo.presumption.dto.AuditFilter
 import ru.se.ifmo.presumption.dto.ChangeRolesRequest
+import ru.se.ifmo.presumption.dto.CreatePersonRequest
 import ru.se.ifmo.presumption.dto.LoginRequest
+import ru.se.ifmo.presumption.dto.PageRequest
 import ru.se.ifmo.presumption.dto.UpdateCaseRequest
 import ru.se.ifmo.presumption.exception.ForbiddenException
 import ru.se.ifmo.presumption.exception.UnauthenticatedException
@@ -33,6 +35,7 @@ import ru.se.ifmo.presumption.security.EmployeeSessionContextRepository
 import ru.se.ifmo.presumption.service.AccountService
 import ru.se.ifmo.presumption.service.AuditService
 import ru.se.ifmo.presumption.service.AuthService
+import ru.se.ifmo.presumption.service.PersonService
 import ru.se.ifmo.presumption.support.TestFixtures
 
 /** Журнал аудита (FR-22, NFR-12): кто что видит и почему записи нельзя изменить. */
@@ -56,7 +59,7 @@ class AuditIT : ScenarioTest() {
 
         assertThrows(ForbiddenException::class.java) { asEmployee(TestFixtures.INVESTIGATOR) { audit.list(AuditFilter(employeeId = admin)) } }
 
-        val history = asEmployee(TestFixtures.ADMIN) { audit.objectHistory("criminal_cases", caseId, 0, 10).content }
+        val history = asEmployee(TestFixtures.ADMIN) { audit.objectHistory("criminal_cases", caseId, PageRequest(0, 10)).content }
         assertEquals(listOf("INSERT"), history.map { it.actionCode })
         assertEquals(caseId, history.first().entityId)
         assertTrue(history.first().newData?.contains("\"case_number\"") == true, "запись о создании хранит созданную строку")
@@ -68,15 +71,15 @@ class AuditIT : ScenarioTest() {
         val caseId = asEmployee(TestFixtures.INVESTIGATOR) { cases.create(newCaseRequest()).id }
         asEmployee(TestFixtures.ADMIN) { cases.update(caseId, UpdateCaseRequest("158.2", "THEFT", null, null, "Описание изменено")) }
 
-        val whole = asEmployee(TestFixtures.ADMIN) { audit.objectHistory("criminal_cases", caseId, 0, 100) }
+        val whole = asEmployee(TestFixtures.ADMIN) { audit.objectHistory("criminal_cases", caseId, PageRequest(0, 100)) }
         assertEquals(listOf("UPDATE", "INSERT"), whole.content.map { it.actionCode })
 
-        val own = asEmployee(TestFixtures.INVESTIGATOR) { audit.objectHistory("criminal_cases", caseId, 0, 100) }
+        val own = asEmployee(TestFixtures.INVESTIGATOR) { audit.objectHistory("criminal_cases", caseId, PageRequest(0, 100)) }
         assertEquals(listOf("INSERT"), own.content.map { it.actionCode }, "следователь видит в истории объекта только свои действия")
         assertEquals(1L, own.totalElements, "счётчик считает показанные записи, а не чужие")
 
         // страница в одну запись не остаётся пустой из-за чужой записи, которая пришлась бы на неё
-        val first = asEmployee(TestFixtures.INVESTIGATOR) { audit.objectHistory("criminal_cases", caseId, 0, 1) }
+        val first = asEmployee(TestFixtures.INVESTIGATOR) { audit.objectHistory("criminal_cases", caseId, PageRequest(0, 1)) }
         assertEquals(listOf("INSERT"), first.content.map { it.actionCode })
         assertEquals(1, first.totalPages)
     }
@@ -166,6 +169,9 @@ class HttpIT : ScenarioTest() {
 
     @Autowired
     lateinit var mvc: MockMvc
+
+    @Autowired
+    lateinit var persons: PersonService
 
     @Test
     fun anonymousGetsJson401AndSwaggerIsOpen() {
@@ -274,6 +280,59 @@ class HttpIT : ScenarioTest() {
         mvc.perform(post("/api/auth/logout").session(httpSession).header("X-XSRF-TOKEN", token).cookie(csrfCookie))
             .andExpect(status().isOk)
         mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized)
+    }
+
+    @Test
+    fun listEndpointsBindTheirQueryParameters() {
+        val probe = mvc.perform(get("/actuator/health")).andReturn()
+        val csrfCookie = probe.response.getCookie("XSRF-TOKEN") ?: error("сервер не выдал cookie XSRF-TOKEN")
+        val login = mvc.perform(
+            post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .header("X-XSRF-TOKEN", csrfCookie.value).cookie(csrfCookie)
+                .content("""{"login":"${TestFixtures.ADMIN}","password":"${fixtures.password}"}"""),
+        ).andExpect(status().isOk).andReturn()
+        val session = login.request.getSession(false) as MockHttpSession
+        val judgeId = fixtures.employeeId(TestFixtures.JUDGE)
+        val clerkId = fixtures.employeeId(TestFixtures.CLERK)
+
+        // Справочник сотрудников: страница без параметров, отбор по роли и выборка по идентификаторам
+        mvc.perform(get("/api/employees").session(session))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.content[0].id").exists())
+        mvc.perform(get("/api/employees?role=JUDGE").session(session))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.content[*].roles").value(Matchers.everyItem(Matchers.hasItem("JUDGE"))))
+        mvc.perform(get("/api/employees?ids=$judgeId,$clerkId").session(session))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.totalElements").value(2))
+            .andExpect(jsonPath("$.size").value(2))
+
+        // Учётные записи администратору: поиск и выборка по идентификаторам
+        mvc.perform(get("/api/admin/accounts?query=it-&size=3").session(session))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.size").value(3))
+        mvc.perform(get("/api/admin/accounts?ids=$judgeId").session(session))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.totalElements").value(1))
+            .andExpect(jsonPath("$.content[0].id").value(judgeId))
+
+        // Лица и дела: по идентификаторам, дела — ещё и по нескольким статусам через запятую
+        val personId = asEmployee(TestFixtures.INVESTIGATOR) { persons.create(CreatePersonRequest("Запроснов", "Яков", null, null, null, null)).id }
+        mvc.perform(get("/api/persons?ids=$personId,999999").session(session))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.totalElements").value(1))
+        val caseId = asEmployee(TestFixtures.INVESTIGATOR) { cases.create(newCaseRequest()).id }
+        mvc.perform(get("/api/cases?ids=$caseId&statusCode=registered,investigation").session(session))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.totalElements").value(1))
+            .andExpect(jsonPath("$.content[0].id").value(caseId))
+        mvc.perform(get("/api/cases?ids=$caseId&statusCode=hearing,completed").session(session))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.totalElements").value(0))
+
+        // Счётчики непрочитанных обоих видов
+        mvc.perform(get("/api/notifications/unread-count").session(session)).andExpect(status().isOk).andExpect(jsonPath("$.count").isNumber)
+        mvc.perform(get("/api/alerts/unread-count").session(session)).andExpect(status().isOk).andExpect(jsonPath("$.count").isNumber)
     }
 
     @Test

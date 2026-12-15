@@ -1,9 +1,9 @@
 -- Схема Presumption: 26 таблиц отчёта этапа 2.
 -- Первичные ключи — bigint identity; внешние ключи задают ссылочную целостность;
 -- ограничения UNIQUE и CHECK перечислены в разделе 6 отчёта этапа 2.
--- Расширение btree_gist нужно для ограничений расписания заседаний (отчёт этапа 2, раздел 5).
-
-CREATE EXTENSION IF NOT EXISTS btree_gist;
+-- Ограничения расписания заседаний (раздел 6) создаёт 009-hearing-schedule.sql:
+-- они обращаются к функции из того же файла.
+-- Расширения PostgreSQL не используются: схема собирается и на сервере без пакета contrib.
 
 -- 1. Справочники и учётные записи
 
@@ -203,15 +203,10 @@ CREATE TABLE hearings (
     result_summary text,
     created_by     bigint NOT NULL REFERENCES employees(employee_id) ON DELETE RESTRICT,
     created_at     timestamptz NOT NULL DEFAULT now(),
-    CHECK (ends_at > starts_at),
-    -- Расписание (отчёт этапа 2, раздел 6): заседания не пересекаются по залу и по судье.
-    -- Отменённое заседание освобождает слот. Интервал полуоткрытый: [начало; окончание).
-    CONSTRAINT ex_hearing_room_time EXCLUDE USING gist
-        (courtroom_id WITH =, tstzrange(starts_at, ends_at, '[)') WITH &&)
-        WHERE (status <> 'cancelled'),
-    CONSTRAINT ex_hearing_judge_time EXCLUDE USING gist
-        (judge_id WITH =, tstzrange(starts_at, ends_at, '[)') WITH &&)
-        WHERE (status <> 'cancelled')
+    CHECK (ends_at > starts_at)
+    -- Расписание (отчёт этапа 2, раздел 6): ex_hearing_room_time и ex_hearing_judge_time —
+    -- ограничения EXCLUDE из 009-hearing-schedule.sql. Заседания не пересекаются по залу
+    -- и по судье; отменённое заседание освобождает слот; интервал [начало; окончание).
 );
 
 CREATE TABLE hearing_participants (

@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import ru.se.ifmo.presumption.dto.CaseCardView
 import ru.se.ifmo.presumption.dto.CaseFilter
@@ -28,6 +29,7 @@ import ru.se.ifmo.presumption.dto.HearingView
 import ru.se.ifmo.presumption.dto.LinkPersonRequest
 import ru.se.ifmo.presumption.dto.PageResponse
 import ru.se.ifmo.presumption.dto.PageRequest
+import ru.se.ifmo.presumption.dto.PersonCaseStatusView
 import ru.se.ifmo.presumption.dto.PersonView
 import ru.se.ifmo.presumption.dto.StatusChangeView
 import ru.se.ifmo.presumption.dto.UnlinkPersonRequest
@@ -38,15 +40,13 @@ import ru.se.ifmo.presumption.service.EvidenceService
 import ru.se.ifmo.presumption.service.HearingService
 import ru.se.ifmo.presumption.service.PersonService
 
-/** Реестр уголовных дел: регистрация, карточка, статус, участники и сроки (UC-2). */
+/** Реестр уголовных дел: регистрация, карточка, статус, участники и сроки (UC-2). Доказательства и заседания дела — в [CaseContentsController]. */
 @Tag(name = "Дела", description = "Реестр уголовных дел, участники дела и контрольные сроки")
 @RestController
 class CaseController(
     private val cases: CaseService,
     private val persons: PersonService,
     private val deadlines: DeadlineService,
-    private val evidence: EvidenceService,
-    private val hearings: HearingService,
 ) {
 
     /** Реестр дел с фильтрами. */
@@ -61,7 +61,11 @@ class CaseController(
     fun create(@Valid @RequestBody request: CreateCaseRequest): CaseView = cases.create(request)
 
     /** Карточка дела. */
-    @Operation(summary = "Карточка дела", description = "Участники, сроки, доказательства, прокурор, заседания и история статусов")
+    @Operation(
+        summary = "Карточка дела",
+        description = "Дело, действующий прокурор и история статусов; участники, сроки, доказательства и заседания — числами для ярлыков вкладок, " +
+            "сами записи грузятся страницами отдельными адресами",
+    )
     @GetMapping("/api/cases/{id}")
     fun getCard(@PathVariable id: Long): CaseCardView = cases.getCard(id)
 
@@ -84,10 +88,10 @@ class CaseController(
     @GetMapping("/api/cases/{id}/history")
     fun history(@PathVariable id: Long): List<StatusChangeView> = cases.statusHistory(id)
 
-    /** Участники дела. */
-    @Operation(summary = "Участники дела")
+    /** Участники дела постранично — вкладка карточки дела. */
+    @Operation(summary = "Участники дела", description = "Страница участников по алфавиту")
     @GetMapping("/api/cases/{id}/persons")
-    fun persons(@PathVariable id: Long): List<CasePersonView> = persons.listCasePersons(id)
+    fun persons(@PathVariable id: Long, @ParameterObject paging: PageRequest): PageResponse<CasePersonView> = persons.listCasePersons(id, paging)
 
     /** Связывает лицо с делом с процессуальной ролью. */
     @Operation(summary = "Добавить участника дела (FR-05)", description = "Роль хранится отдельно для каждой связи лица с делом")
@@ -102,10 +106,10 @@ class CaseController(
     fun unlinkPerson(@PathVariable id: Long, @PathVariable personId: Long, @Valid @RequestBody request: UnlinkPersonRequest): CasePersonView =
         persons.unlinkFromCase(id, personId, request)
 
-    /** Сроки дела. */
-    @Operation(summary = "Контрольные сроки дела")
+    /** Сроки дела постранично — вкладка карточки дела. */
+    @Operation(summary = "Контрольные сроки дела", description = "Страница сроков по возрастанию даты")
     @GetMapping("/api/cases/{id}/deadlines")
-    fun deadlines(@PathVariable id: Long): List<DeadlineView> = deadlines.listByCase(id)
+    fun deadlines(@PathVariable id: Long, @ParameterObject paging: PageRequest): PageResponse<DeadlineView> = deadlines.listByCase(id, paging)
 
     /** Задаёт контрольный срок. */
     @Operation(summary = "Задать контрольный срок (FR-06)", description = "Напоминания создаёт процедура этапа 2 по расписанию")
@@ -125,13 +129,13 @@ class PersonController(
 ) {
 
     /** Поиск лиц по фамилии и имени. */
-    @Operation(summary = "Поиск лиц")
+    @Operation(summary = "Поиск лиц", description = "Страница списка; ids — вернуть только лица с этими идентификаторами")
     @GetMapping("/persons")
     fun search(
-        @Parameter(description = "Часть фамилии или имени") query: String?,
-        @Parameter(description = "Номер страницы, начиная с 0") page: Int = 0,
-        @Parameter(description = "Размер страницы, 1…100") size: Int = 20,
-    ) = persons.search(query, PageRequest(page, size))
+        @Parameter(description = "Часть фамилии или имени") @RequestParam(required = false) query: String?,
+        @Parameter(description = "Идентификаторы лиц через запятую") @RequestParam(required = false) ids: List<Long>?,
+        @ParameterObject paging: PageRequest,
+    ) = persons.search(query, paging, ids)
 
     /** Добавляет лицо. */
     @Operation(summary = "Добавить лицо")
@@ -144,10 +148,15 @@ class PersonController(
     @GetMapping("/persons/{id}")
     fun get(@PathVariable id: Long): PersonView = persons.get(id)
 
-    /** Дела лица и его роли в них. */
-    @Operation(summary = "Дела лица и процессуальные роли (FR-23)", description = "Роль лица и итог суда возвращаются раздельно; признака «виновен» нет")
+    /** Дела лица и его роли в них постранично. */
+    @Operation(
+        summary = "Дела лица и процессуальные роли (FR-23)",
+        description = "Страница дел; роль лица и итог суда возвращаются раздельно, признака «виновен» нет. " +
+            "Видны только дела, которые сотрудник вправе читать",
+    )
     @GetMapping("/persons/{id}/cases")
-    fun personCases(@PathVariable id: Long) = persons.personCaseStatus(id)
+    fun personCases(@PathVariable id: Long, @ParameterObject paging: PageRequest): PageResponse<PersonCaseStatusView> =
+        persons.personCaseStatus(id, paging)
 
     /** Закрывает срок как исполненный. */
     @Operation(summary = "Закрыть срок как исполненный")
@@ -169,13 +178,13 @@ class CaseContentsController(
     private val hearings: HearingService,
 ) {
 
-    /** Доказательства дела. */
-    @Operation(summary = "Доказательства дела")
+    /** Доказательства дела постранично — вкладка карточки дела. */
+    @Operation(summary = "Доказательства дела", description = "Страница доказательств без файлов и передач; карточка доказательства — отдельный адрес")
     @GetMapping("/evidence")
-    fun evidence(@PathVariable caseId: Long): List<EvidenceView> = evidence.listByCase(caseId)
+    fun evidence(@PathVariable caseId: Long, @ParameterObject paging: PageRequest): PageResponse<EvidenceView> = evidence.listByCase(caseId, paging)
 
-    /** Заседания дела в хронологическом порядке. */
-    @Operation(summary = "Заседания дела (FR-18)")
+    /** Заседания дела постранично в хронологическом порядке — вкладка карточки дела. */
+    @Operation(summary = "Заседания дела (FR-18)", description = "Страница заседаний в хронологическом порядке")
     @GetMapping("/hearings")
-    fun hearings(@PathVariable caseId: Long): List<HearingView> = hearings.listByCase(caseId)
+    fun hearings(@PathVariable caseId: Long, @ParameterObject paging: PageRequest): PageResponse<HearingView> = hearings.listByCase(caseId, paging)
 }

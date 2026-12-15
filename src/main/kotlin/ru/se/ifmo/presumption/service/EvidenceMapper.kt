@@ -22,11 +22,12 @@ class EvidenceMapper(
     private val dictionary: DictionaryService,
 ) {
 
-    /** Доказательства без файлов и передач — для списков и карточки дела. */
+    /** Доказательства без файлов и передач — для списков; число файлов считается одним запросом на весь список. */
     fun toEvidenceViews(list: List<Evidence>, caseNumbers: Map<Long, String>): List<EvidenceView> {
         if (list.isEmpty()) return emptyList()
         val typeById = evidenceTypes.findAllById(list.map { it.evidenceTypeId }).associateBy { it.evidenceTypeId }
         val names = dictionary.employeeNames(list.flatMap { listOf(it.registeredBy, it.currentCustodianId) })
+        val fileCounts = files.countByEvidenceIdIn(list.mapNotNull { it.evidenceId }).associate { it.evidenceId to it.files }
         return list.map { e ->
             val type = typeById[e.evidenceTypeId]
             EvidenceView(
@@ -46,6 +47,7 @@ class EvidenceMapper(
                 storageExpiresAt = e.storageExpiresAt,
                 lost = e.lostAt != null,
                 lossNote = e.lossNote,
+                fileCount = fileCounts[e.evidenceId] ?: 0,
                 files = emptyList(),
                 transfers = emptyList(),
             )
@@ -59,6 +61,7 @@ class EvidenceMapper(
         val fileRows = files.findByEvidenceIdOrderByUploadedAtDesc(id)
         val uploaders = dictionary.employeeNames(fileRows.map { it.uploadedBy })
         return base.copy(
+            fileCount = fileRows.size.toLong(),
             files = fileRows.map { f ->
                 EvidenceFileView(
                     id = f.evidenceFileId!!,

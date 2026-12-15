@@ -3,6 +3,7 @@ package ru.se.ifmo.presumption.controller
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
+import org.springdoc.core.annotations.ParameterObject
 import jakarta.validation.Valid
 import org.springframework.core.io.Resource
 import org.springframework.http.ContentDisposition
@@ -25,7 +26,9 @@ import ru.se.ifmo.presumption.dto.AuditEntryView
 import ru.se.ifmo.presumption.dto.ChangeAdmissibilityRequest
 import ru.se.ifmo.presumption.dto.CreateEvidenceRequest
 import ru.se.ifmo.presumption.dto.EvidenceView
+import ru.se.ifmo.presumption.dto.PageRequest
 import ru.se.ifmo.presumption.dto.PageResponse
+import ru.se.ifmo.presumption.dto.ProsecutorProfileView
 import ru.se.ifmo.presumption.dto.RegisterLossRequest
 import ru.se.ifmo.presumption.dto.TransferEvidenceRequest
 import ru.se.ifmo.presumption.dto.UpdateProsecutorProfileRequest
@@ -88,8 +91,8 @@ class EvidenceController(
     /** История изменений доказательства из журнала аудита. */
     @Operation(summary = "История изменений доказательства", description = "Записи журнала аудита по объекту, включая смены допуска")
     @GetMapping("/evidences/{id}/history")
-    fun history(@PathVariable id: Long, page: Int = 0, size: Int = 20): PageResponse<AuditEntryView> =
-        audit.objectHistory("evidences", id, page, size)
+    fun history(@PathVariable id: Long, @ParameterObject paging: PageRequest): PageResponse<AuditEntryView> =
+        audit.objectHistory("evidences", id, paging)
 
     /** Отдаёт файл как вложение с оригинальным именем. */
     private fun attachment(file: LoadedFile): ResponseEntity<Resource> {
@@ -108,10 +111,13 @@ class EvidenceController(
 @RequestMapping("/api")
 class ProsecutorController(private val prosecutors: ProsecutorService) {
 
-    /** Профили всех прокуроров. */
-    @Operation(summary = "Профили прокуроров")
+    /** Профили прокуроров постранично с поиском по ФИО. */
+    @Operation(summary = "Профили прокуроров", description = "Страница списка; поиск по ФИО применяется до разбиения на страницы")
     @GetMapping("/prosecutors")
-    fun list(@Parameter(description = "Поиск по ФИО") query: String?) = prosecutors.listProfiles(query)
+    fun list(
+        @Parameter(description = "Поиск по ФИО") query: String?,
+        @ParameterObject paging: PageRequest,
+    ): PageResponse<ProsecutorProfileView> = prosecutors.listProfiles(query, paging)
 
     /** Профиль одного прокурора. */
     @Operation(summary = "Профиль прокурора")

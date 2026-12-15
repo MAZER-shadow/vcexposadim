@@ -1,6 +1,7 @@
 // Рабочий стол: сводка по роли сотрудника — дела, ближайшие заседания, уведомления и напоминания о сроках.
 
 import { get, patch } from '../api.js';
+import { alertItemHtml, noteItemHtml } from '../parts.js';
 import { startPage, refreshNotifications } from '../shell.js';
 import { CASE_STATUS, HEARING_STATUS, formatDateTime, statusOf } from '../format.js';
 import { badgeHtml, emptyHtml, esc, html, linkHtml, onAction, query, statCardsHtml, table } from '../ui.js';
@@ -61,35 +62,38 @@ startPage(async (ctx) => {
         + '<div class="card-actions"><a class="btn btn-ghost" href="/hearings.html">Календарь →</a></div></div>'
         + '<ul class="list">' + (hearingItems || '<li>' + emptyHtml('На ближайшие 30 дней заседаний нет') + '</li>') + '</ul></section>'));
 
-    // Уведомления и напоминания
+    // Уведомления и напоминания: по несколько последних, целиком — на странице уведомлений
     const side = document.getElementById('side-col');
-    side.append(html('<section class="card"><div class="card-header"><h2>Уведомления</h2></div><ul class="list" id="notes"></ul></section>'));
-    side.append(html('<section class="card"><div class="card-header"><h2>Напоминания о сроках и хранении</h2></div><ul class="list" id="reminder-list"></ul></section>'));
+    side.append(html('<section class="card"><div class="card-header"><h2>Уведомления</h2>'
+        + '<div class="card-actions"><a class="btn btn-ghost" href="/notifications.html">Все уведомления →</a></div></div><ul class="list" id="notes"></ul></section>'));
+    side.append(html('<section class="card"><div class="card-header"><h2>Напоминания о сроках и хранении</h2>'
+        + '<div class="card-actions"><a class="btn btn-ghost" href="/notifications.html?tab=alerts">Все напоминания →</a></div></div>'
+        + '<ul class="list" id="reminder-list"></ul></section>'));
 
-    /** Рисует показатели: дела и заседания известны, а непрочитанные пересчитываются после прочтения. */
+    /** Рисует показатели: дела и заседания известны, непрочитанные приходят счётчиками. */
     function renderStats(unreadNotes, unreadAlerts) {
         document.getElementById('stats').innerHTML = statCardsHtml([
             ['Дел доступно', cases.totalElements, onlyInvestigator ? 'зарегистрированных вами' : 'в реестре'],
             ['Ближайших заседаний', upcoming.length, 'на 30 дней вперёд'],
-            ['Уведомления', unreadNotes.totalElements, 'непрочитанных о заседаниях'],
-            ['Напоминания', unreadAlerts.totalElements, 'непрочитанных о сроках и хранении'],
+            ['Уведомления', unreadNotes, 'непрочитанных о заседаниях'],
+            ['Напоминания', unreadAlerts, 'непрочитанных о сроках и хранении'],
         ]);
     }
 
     /**
-     * Загружает оба списка заново и пересчитывает показатели.
-     * С unread=true сервер отдаёт все непрочитанные записи одного вида — их число и нужно для показателей.
+     * Загружает оба списка заново и пересчитывает показатели; непрочитанные считает сервер счётчиками —
+     * счётчик читает одну строку, а не все непрочитанные записи, как было до пагинации.
      */
     async function loadLists() {
         const [notes, alerts, unreadNotes, unreadAlerts] = await Promise.all([
             get('/api/notifications?size=6'),
             get('/api/alerts?size=6'),
-            get('/api/notifications?unread=true'),
-            get('/api/alerts?unread=true'),
+            get('/api/notifications/unread-count'),
+            get('/api/alerts/unread-count'),
         ]);
-        document.getElementById('notes').innerHTML = notes.content.map(noteItem).join('') || '<li>' + emptyHtml('Уведомлений нет') + '</li>';
-        document.getElementById('reminder-list').innerHTML = alerts.content.map(alertItem).join('') || '<li>' + emptyHtml('Напоминаний нет') + '</li>';
-        renderStats(unreadNotes, unreadAlerts);
+        document.getElementById('notes').innerHTML = notes.content.map(noteItemHtml).join('') || '<li>' + emptyHtml('Уведомлений нет') + '</li>';
+        document.getElementById('reminder-list').innerHTML = alerts.content.map(alertItemHtml).join('') || '<li>' + emptyHtml('Напоминаний нет') + '</li>';
+        renderStats(unreadNotes.count, unreadAlerts.count);
     }
 
     onAction(side, {
@@ -103,21 +107,3 @@ startPage(async (ctx) => {
     document.addEventListener('presumption:read', loadLists);
     await loadLists();
 });
-
-/** Строка уведомления о заседании. */
-function noteItem(note) {
-    return '<li><div class="list-item"><div class="list-item-main"><div>' + esc(note.message) + '</div>'
-        + '<div class="muted small">' + esc(formatDateTime(note.createdAt)) + (note.read ? '' : ' · не прочитано') + '</div></div>'
-        + '<div class="list-item-side">' + (note.hearingId ? linkHtml('/hearing.html?id=' + note.hearingId, 'Заседание') : '')
-        + (note.read ? '' : '<button type="button" class="btn-link" data-action="read" data-kind="notification" data-id="' + note.id + '">Прочитано</button>')
-        + '</div></div></li>';
-}
-
-/** Строка напоминания о сроке или сроке хранения. */
-function alertItem(alert) {
-    return '<li><div class="list-item"><div class="list-item-main"><div>' + esc(alert.subject) + '</div>'
-        + '<div class="muted small">' + esc(alert.body) + '</div>'
-        + '<div class="muted small">' + esc(formatDateTime(alert.createdAt)) + '</div></div>'
-        + '<div class="list-item-side">' + (alert.read ? '' : '<button type="button" class="btn-link" data-action="read" data-kind="alert" data-id="' + alert.id + '">Прочитано</button>')
-        + '</div></div></li>';
-}

@@ -41,15 +41,16 @@ class NotificationService(
     private val current: CurrentEmployee,
 ) {
 
-    /** Уведомления текущего сотрудника о заседаниях; можно только непрочитанные. */
+    /** Уведомления текущего сотрудника о заседаниях; можно только непрочитанные. Оба списка постраничные. */
     @Transactional(readOnly = true)
     fun myNotifications(unreadOnly: Boolean, paging: PageRequest): PageResponse<NotificationView> {
         val me = current.requireId()
-        if (!unreadOnly) {
-            return userNotifications.findByRecipientEmployeeIdOrderByCreatedAtDesc(me, paging.toPageable()).toResponse(::toNotificationView)
+        val page = if (unreadOnly) {
+            userNotifications.findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDescIdDesc(me, paging.toPageable())
+        } else {
+            userNotifications.findByRecipientEmployeeIdOrderByCreatedAtDescIdDesc(me, paging.toPageable())
         }
-        val rows = userNotifications.findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDesc(me)
-        return singlePage(rows.map(::toNotificationView))
+        return page.toResponse(::toNotificationView)
     }
 
     /** Отмечает уведомление о заседании прочитанным — только своё. */
@@ -63,15 +64,16 @@ class NotificationService(
         }
     }
 
-    /** Уведомления текущего сотрудника о сроках и хранении; можно только непрочитанные. */
+    /** Уведомления текущего сотрудника о сроках и хранении; можно только непрочитанные. Оба списка постраничные. */
     @Transactional(readOnly = true)
     fun myAlerts(unreadOnly: Boolean, paging: PageRequest): PageResponse<AlertView> {
         val me = current.requireId()
-        if (!unreadOnly) {
-            return alerts.findByRecipientEmployeeIdOrderByCreatedAtDesc(me, paging.toPageable()).toResponse(::toAlertView)
+        val page = if (unreadOnly) {
+            alerts.findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDescNotificationIdDesc(me, paging.toPageable())
+        } else {
+            alerts.findByRecipientEmployeeIdOrderByCreatedAtDescNotificationIdDesc(me, paging.toPageable())
         }
-        val rows = alerts.findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDesc(me)
-        return singlePage(rows.map(::toAlertView))
+        return page.toResponse(::toAlertView)
     }
 
     /** Отмечает уведомление о сроке или хранении прочитанным — только своё. */
@@ -80,10 +82,13 @@ class NotificationService(
         val alert = alerts.findById(id).orElse(null) ?: throw NotFoundException("Уведомление не найдено")
         if (alert.recipientEmployeeId != current.requireId()) throw NotFoundException("Уведомление не найдено")
         if (alert.readAt == null) {
-            // Ограничение базы: read_at не раньше sent_at — при первом прочтении ставим оба времени
+            // Ограничение базы: read_at не раньше sent_at, а sent_at — не раньше created_at; при первом прочтении ставим оба времени.
+            // created_at ставит база своими часами: если часы приложения отстают, берём время создания —
+            // иначе прочтение сразу после прихода уведомления отклонило бы ограничение
             val now = Instant.now()
-            if (alert.sentAt == null) alert.sentAt = now
-            alert.readAt = now
+            val moment = if (now.isBefore(alert.createdAt)) alert.createdAt else now
+            if (alert.sentAt == null) alert.sentAt = moment
+            alert.readAt = moment
             alert.deliveryStatus = DeliveryStatus.READ
             alerts.save(alert)
         }
@@ -124,14 +129,15 @@ class NotificationService(
 
     /** Число непрочитанных уведомлений обоих видов — для значка в интерфейсе. */
     @Transactional(readOnly = true)
-    fun unreadCount(): Long {
-        val me = current.requireId()
-        val aboutHearings = userNotifications.findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDesc(me).size
-        val aboutDeadlines = alerts.findByRecipientEmployeeIdAndReadAtIsNullOrderByCreatedAtDesc(me).size
-        return (aboutHearings + aboutDeadlines).toLong()
-    }
+    fun unreadCount(): Long = unreadNotificationCount() + unreadAlertCount()
 
-    private fun <T : Any> singlePage(rows: List<T>) = PageResponse(rows, 0, rows.size, rows.size.toLong(), if (rows.isEmpty()) 0 else 1)
+    /** Число непрочитанных уведомлений о заседаниях. */
+    @Transactional(readOnly = true)
+    fun unreadNotificationCount(): Long = userNotifications.countByRecipientEmployeeIdAndReadAtIsNull(current.requireId())
+
+    /** Число непрочитанных уведомлений о сроках и хранении — для показателя на рабочем столе. */
+    @Transactional(readOnly = true)
+    fun unreadAlertCount(): Long = alerts.countByRecipientEmployeeIdAndReadAtIsNull(current.requireId())
 
     private fun toNotificationView(n: UserNotification) = NotificationView(
         id = n.id!!,

@@ -20,6 +20,7 @@ import ru.se.ifmo.presumption.dto.HearingFilter
 import ru.se.ifmo.presumption.dto.HearingResultRequest
 import ru.se.ifmo.presumption.dto.HearingView
 import ru.se.ifmo.presumption.dto.LinkPersonRequest
+import ru.se.ifmo.presumption.dto.PageRequest
 import ru.se.ifmo.presumption.dto.PlanHearingRequest
 import ru.se.ifmo.presumption.dto.RescheduleHearingRequest
 import ru.se.ifmo.presumption.exception.BusinessRuleException
@@ -126,7 +127,7 @@ class HearingIT : ScenarioTest() {
         }
         assertTrue(messageOf(inThePast).contains("будущее время"), messageOf(inThePast))
 
-        assertEquals(0, hearings.listByCase(case.id).size, "после отказов заседания нет")
+        assertEquals(0L, hearings.listByCase(case.id, PageRequest()).totalElements, "после отказов заседания нет")
         // Слот, который пытались занять, свободен
         assertEquals("scheduled", planHearing(case.id, start = start).status)
     }
@@ -188,7 +189,11 @@ class HearingIT : ScenarioTest() {
         } finally {
             pool.shutdownNow()
         }
-        assertEquals(1, hearings.listByCase(first.id).size + hearings.listByCase(second.id).size, "в базе одно заседание на это время")
+        assertEquals(
+            1L,
+            hearings.listByCase(first.id, PageRequest()).totalElements + hearings.listByCase(second.id, PageRequest()).totalElements,
+            "в базе одно заседание на это время",
+        )
     }
 
     @Test
@@ -202,7 +207,7 @@ class HearingIT : ScenarioTest() {
             planHearing(second.id, room = "Зал № 204", start = start.plusSeconds(1800))
         }
         assertTrue(error.message.contains("Судья уже занят"), error.message)
-        assertEquals(0, hearings.listByCase(second.id).size, "заседание не создано")
+        assertEquals(0L, hearings.listByCase(second.id, PageRequest()).totalElements, "заседание не создано")
         assertEquals(0L, notificationCount(second.id), "транзакция откатилась — уведомления не созданы (NFR-05)")
         assertEquals("transferred_to_court", cases.getCard(second.id).case.statusCode, "статус дела не изменился")
     }

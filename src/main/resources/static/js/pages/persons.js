@@ -4,8 +4,8 @@ import { get, post } from '../api.js';
 import { PROCEDURAL_ROLE_COLORS, VERDICT_OUTCOME, formatDate, statusOf, toDateInput } from '../format.js';
 import { startPage } from '../shell.js';
 import {
-    badgeHtml, esc, field, formDialog, infoDialog, input, kvHtml, linkHtml, loadingHtml, pagination, param, query,
-    table, toast,
+    alertHtml, badgeHtml, esc, fallbackPage, field, formDialog, infoDialog, input, kvHtml, linkHtml, loadingHtml, pagination, param,
+    query, table, toast,
 } from '../ui.js';
 
 const PAGE_SIZE = 20;
@@ -33,7 +33,21 @@ startPage(async (ctx) => {
     async function load() {
         const result = document.getElementById('result');
         result.innerHTML = loadingHtml();
-        const data = await get('/api/persons' + query({ query: state.query, page: state.page, size: PAGE_SIZE }));
+        let data;
+        try {
+            data = await get('/api/persons' + query({ query: state.query, page: state.page, size: PAGE_SIZE }));
+        } catch (error) {
+            result.innerHTML = alertHtml('error', esc(error.message));
+            return;
+        }
+        // запрошенной страницы уже нет — записей стало меньше: список уходит на последнюю существующую
+        const fallback = fallbackPage(data);
+        if (fallback !== null) {
+            state.page = fallback;
+            saveState();
+            await load();
+            return;
+        }
         result.innerHTML = '';
         result.append(table([
             { title: 'ФИО', cell: (person) => linkHtml('/persons.html?id=' + person.id, person.fullName) },
@@ -72,12 +86,48 @@ startPage(async (ctx) => {
         }
     }
 
+    /** Столбцы таблицы дел лица. */
+    function personCaseColumns() {
+        return [
+            { title: 'Дело', cell: (item) => linkHtml('/case.html?id=' + item.caseId, item.caseNumber) },
+            {
+                title: 'Роль в деле',
+                nowrap: true,
+                cell: (item) => badgeHtml(item.proceduralRole, PROCEDURAL_ROLE_COLORS[item.proceduralRoleCode] || 'gray'),
+            },
+            {
+                title: 'Итог суда',
+                nowrap: true,
+                cell: (item) => (item.courtOutcome
+                    ? badgeHtml(statusOf(VERDICT_OUTCOME, item.courtOutcome).name, statusOf(VERDICT_OUTCOME, item.courtOutcome).color)
+                    : '<span class="muted">приговора нет</span>'),
+            },
+            { title: 'Дата приговора', nowrap: true, cell: (item) => esc(formatDate(item.verdictDate)) },
+        ];
+    }
+
+    /** Загружает страницу дел лица в карточку и рисует таблицу с переключателем страниц. */
+    async function loadPersonCases(box, personId, page) {
+        box.innerHTML = loadingHtml();
+        let data;
+        try {
+            data = await get('/api/persons/' + personId + '/cases' + query({ page, size: PAGE_SIZE }));
+        } catch (error) {
+            box.innerHTML = alertHtml('error', esc(error.message));
+            return;
+        }
+        box.innerHTML = '';
+        box.append(table(personCaseColumns(), data.content, { empty: 'Лицо не участвует в доступных вам делах' }));
+        box.append(pagination(data.page, data.totalPages, data.totalElements, (next) => loadPersonCases(box, personId, next)));
+    }
+
     /**
      * Карточка лица: данные и роли в делах. Итог суда идёт отдельным столбцом —
      * процессуальная роль сама по себе не означает виновности (FR-23).
+     * Дела лица приходят страницами; чужие дела отсеивает сервер ещё до разбиения.
      */
     async function openCard(personId) {
-        const [person, cases] = await Promise.all([get('/api/persons/' + personId), get('/api/persons/' + personId + '/cases')]);
+        const person = await get('/api/persons/' + personId);
         window.history.replaceState(null, '', '/persons.html' + query({ id: personId }));
         await infoDialog({
             title: person.fullName,
@@ -87,23 +137,8 @@ startPage(async (ctx) => {
                 ['Телефон', person.phone ? esc(person.phone) : null],
                 ['Электронная почта', person.email ? esc(person.email) : null],
                 ['Участвует в делах', esc(person.caseCount)],
-            ]) + '<h3 class="mt-16">Роли в делах и итог суда</h3>',
-            afterOpen: (dialog) => dialog.querySelector('.modal-body').append(table([
-                { title: 'Дело', cell: (item) => linkHtml('/case.html?id=' + item.caseId, item.caseNumber) },
-                {
-                    title: 'Роль в деле',
-                    nowrap: true,
-                    cell: (item) => badgeHtml(item.proceduralRole, PROCEDURAL_ROLE_COLORS[item.proceduralRoleCode] || 'gray'),
-                },
-                {
-                    title: 'Итог суда',
-                    nowrap: true,
-                    cell: (item) => (item.courtOutcome
-                        ? badgeHtml(statusOf(VERDICT_OUTCOME, item.courtOutcome).name, statusOf(VERDICT_OUTCOME, item.courtOutcome).color)
-                        : '<span class="muted">приговора нет</span>'),
-                },
-                { title: 'Дата приговора', nowrap: true, cell: (item) => esc(formatDate(item.verdictDate)) },
-            ], cases, { empty: 'Лицо не участвует в доступных вам делах' })),
+            ]) + '<h3 class="mt-16">Роли в делах и итог суда</h3><div id="person-cases"></div>',
+            afterOpen: (dialog) => loadPersonCases(dialog.querySelector('#person-cases'), personId, 0),
         });
         window.history.replaceState(null, '', '/persons.html' + query({ query: state.query, page: state.page || '' }));
     }

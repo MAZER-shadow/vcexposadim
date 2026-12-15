@@ -10,13 +10,16 @@ import {
 import { prosecutorAssignmentDialog, stepperHtml } from '../parts.js';
 import { startPage } from '../shell.js';
 import {
-    actionButton, alertHtml, badgeHtml, buttonHtml, confirmDialog, dictOptions, emptyHtml, esc, field, formDialog, html, initTabs, input,
-    kvHtml, linkHtml, loadingHtml, onAction, options, param, query, select, table, textarea, toast,
+    actionButton, alertHtml, attachPicker, badgeHtml, buttonHtml, confirmDialog, dictOptions, emptyHtml, esc, fallbackPage, field, formDialog,
+    html, initTabs, input, kvHtml, linkHtml, loadingHtml, onAction, options, pagination, param, PICKER_PAGE, pickerHtml, query, select,
+    table, textarea, toast,
 } from '../ui.js';
 
 const caseId = Number(param('id'));
 
-/** Вкладки карточки: идентификатор (он же якорь в адресе) и заголовок. */
+const PAGE_SIZE = 20;
+
+/** Вкладки карточки дела: идентификатор (он же якорь в адресе) и заголовок. */
 const TABS = [
     ['persons', 'Участники'],
     ['deadlines', 'Сроки'],
@@ -26,6 +29,25 @@ const TABS = [
     ['verdict', 'Приговор'],
     ['history', 'История статусов'],
 ];
+
+/**
+ * Вкладки с записями постранично: идентификатор вкладки и адрес её страницы.
+ * Карточка дела приносит для них только числа — сами записи вкладка грузит, когда её открывают.
+ */
+const PAGED_TABS = {
+    persons: '/persons',
+    deadlines: '/deadlines',
+    evidence: '/evidence',
+    hearings: '/hearings',
+};
+
+/** Сообщение пустой вкладки. */
+const EMPTY_TEXT = {
+    persons: 'Участники не добавлены',
+    deadlines: 'Контрольные сроки не заданы',
+    evidence: 'Доказательства не зарегистрированы',
+    hearings: 'Заседания по делу не запланированы',
+};
 
 /** Значение списка «Тип срока», при котором показывается поле своего типа. */
 const OWN_DEADLINE_TYPE = 'own';
@@ -42,6 +64,15 @@ startPage(async (ctx) => {
     }
     root.innerHTML = loadingHtml('Загрузка дела…');
     let data = await loadAll();
+
+    // Номер страницы каждой вкладки лежит в адресе рядом с делом; записи хранятся только для открытой страницы —
+    // действия над записью берут её со своей страницы, а не из карточки дела
+    const pages = {};
+    const rows = {};
+    const requests = {};
+    Object.keys(PAGED_TABS).forEach((tab) => {
+        pages[tab] = Number(param(tab + 'Page') || 0);
+    });
 
     onAction(root, {
         edit: editCase,
@@ -135,19 +166,63 @@ startPage(async (ctx) => {
                 + '<div class="panel-body"></div></div>').join('')
             + '</section>';
         fillPanels();
-        initTabs(root);
+        initTabs(root, { onChange: loadTab });
     }
 
-    /** Кнопка вкладки с числом записей, если их можно посчитать заранее. */
+    /** Запоминает номера страниц вкладок в адресе страницы; открытая вкладка остаётся в якоре. */
+    function savePages() {
+        const params = new URLSearchParams(window.location.search);
+        Object.entries(pages).forEach(([tab, page]) => {
+            if (page) {
+                params.set(tab + 'Page', page);
+            } else {
+                params.delete(tab + 'Page');
+            }
+        });
+        window.history.replaceState(null, '', window.location.pathname + '?' + params.toString() + window.location.hash);
+    }
+
+    /** Загружает страницу записей вкладки и рисует таблицу с переключателем страниц. */
+    async function loadTab(tab) {
+        if (!PAGED_TABS[tab]) {
+            return;
+        }
+        const ticket = (requests[tab] || 0) + 1;
+        requests[tab] = ticket;
+        const body = panelBody(tab);
+        body.innerHTML = loadingHtml();
+        let pageData;
+        try {
+            pageData = await get('/api/cases/' + caseId + PAGED_TABS[tab] + query({ page: pages[tab], size: PAGE_SIZE }));
+        } catch (error) {
+            body.innerHTML = alertHtml('error', esc(error.message));
+            return;
+        }
+        if (requests[tab] !== ticket) {
+            return; // по этой вкладке уже ждут другую страницу
+        }
+        // после закрытия последней записи на последней странице список уходит на страницу назад
+        const fallback = fallbackPage(pageData);
+        if (fallback !== null) {
+            pages[tab] = fallback;
+            savePages();
+            await loadTab(tab);
+            return;
+        }
+        rows[tab] = pageData.content;
+        body.innerHTML = '';
+        body.append(table(tabColumns(tab), pageData.content, { empty: EMPTY_TEXT[tab] }));
+        body.append(pagination(pageData.page, pageData.totalPages, pageData.totalElements, (next) => {
+            pages[tab] = next;
+            savePages();
+            loadTab(tab);
+        }));
+    }
+
+    /** Кнопка вкладки с числом записей — его карточка дела приносит для ярлыков. */
     function tabButton(id, label) {
-        const counts = {
-            persons: data.card.persons.length,
-            deadlines: data.card.deadlines.length,
-            evidence: data.card.evidence.length,
-            hearings: data.card.hearings.length,
-        };
         return '<button type="button" data-tab="' + id + '">' + esc(label)
-            + (counts[id] !== undefined ? '<span class="count">' + counts[id] + '</span>' : '') + '</button>';
+            + (data.card.counts[id] !== undefined ? '<span class="count">' + data.card.counts[id] + '</span>' : '') + '</button>';
     }
 
     /** Кнопки действий над вкладкой — только разрешённые роли. */
@@ -175,90 +250,107 @@ startPage(async (ctx) => {
         return root.querySelector('#' + id + ' .panel-body');
     }
 
-    /** Заполняет вкладки таблицами и списками. */
-    function fillPanels() {
-        const card = data.card;
-        const allowed = permissions(card.case);
-
-        // Участники дела
-        panelBody('persons').append(table([
-            { title: 'ФИО', cell: (person) => linkHtml('/persons.html?id=' + person.personId, person.fullName) },
-            {
-                title: 'Процессуальная роль',
-                nowrap: true,
-                cell: (person) => badgeHtml(person.proceduralRoleName, PROCEDURAL_ROLE_COLORS[person.proceduralRoleCode] || 'gray'),
-            },
-            {
-                title: 'Действует',
-                nowrap: true,
-                cell: (person) => esc(formatDate(person.validFrom)) + ' — '
-                    + (person.validTo ? esc(formatDate(person.validTo)) : 'по наст. время'),
-            },
-            {
-                title: 'Состояние',
-                nowrap: true,
-                // дата окончания включительна: закрытая сегодня роль действует до конца дня
-                cell: (person) => badgeHtml(
-                    person.active ? (person.validTo ? 'Действует до ' + formatDate(person.validTo) : 'Действует') : 'Роль закрыта',
-                    person.active ? 'green' : 'gray',
-                ),
-            },
-            { title: 'Заметка', cell: (person) => esc(person.note || '') },
-            {
-                title: '',
-                nowrap: true,
-                // закрыть можно только роль без даты окончания — повторно сервер откажет
-                cell: (person) => (allowed.edit && person.validTo == null
-                    ? buttonHtml('Закрыть роль', 'unlink', 'data-person="' + person.personId + '" data-role="' + esc(person.proceduralRoleCode) + '"') : ''),
-            },
-        ], card.persons, { empty: 'Участники не добавлены' }));
-
-        // Контрольные сроки
-        panelBody('deadlines').append(table([
-            { title: 'Тип срока', cell: (deadline) => esc(DEADLINE_TYPE[deadline.deadlineType] || deadline.deadlineType) },
-            { title: 'Что нужно сделать', cell: (deadline) => esc(deadline.description) },
-            {
-                title: 'Срок',
-                nowrap: true,
-                cell: (deadline) => '<span' + (deadline.status === 'overdue' ? ' class="text-danger"' : '') + '>'
-                    + esc(formatDateTime(deadline.dueAt)) + '</span>',
-            },
+    /** Столбцы таблицы вкладки с записями. */
+    function tabColumns(tab) {
+        const allowed = permissions(data.card.case);
+        if (tab === 'persons') {
+            return [
+                { title: 'ФИО', cell: (person) => linkHtml('/persons.html?id=' + person.personId, person.fullName) },
+                {
+                    title: 'Процессуальная роль',
+                    nowrap: true,
+                    cell: (person) => badgeHtml(person.proceduralRoleName, PROCEDURAL_ROLE_COLORS[person.proceduralRoleCode] || 'gray'),
+                },
+                {
+                    title: 'Действует',
+                    nowrap: true,
+                    cell: (person) => esc(formatDate(person.validFrom)) + ' — '
+                        + (person.validTo ? esc(formatDate(person.validTo)) : 'по наст. время'),
+                },
+                {
+                    title: 'Состояние',
+                    nowrap: true,
+                    // дата окончания включительна: закрытая сегодня роль действует до конца дня
+                    cell: (person) => badgeHtml(
+                        person.active ? (person.validTo ? 'Действует до ' + formatDate(person.validTo) : 'Действует') : 'Роль закрыта',
+                        person.active ? 'green' : 'gray',
+                    ),
+                },
+                { title: 'Заметка', cell: (person) => esc(person.note || '') },
+                {
+                    title: '',
+                    nowrap: true,
+                    // закрыть можно только роль без даты окончания — повторно сервер откажет
+                    cell: (person) => (allowed.edit && person.validTo == null
+                        ? buttonHtml('Закрыть роль', 'unlink', 'data-person="' + person.personId + '" data-role="' + esc(person.proceduralRoleCode) + '"') : ''),
+                },
+            ];
+        }
+        if (tab === 'deadlines') {
+            return [
+                { title: 'Тип срока', cell: (deadline) => esc(DEADLINE_TYPE[deadline.deadlineType] || deadline.deadlineType) },
+                { title: 'Что нужно сделать', cell: (deadline) => esc(deadline.description) },
+                {
+                    title: 'Срок',
+                    nowrap: true,
+                    cell: (deadline) => '<span' + (deadline.status === 'overdue' ? ' class="text-danger"' : '') + '>'
+                        + esc(formatDateTime(deadline.dueAt)) + '</span>',
+                },
+                {
+                    title: 'Статус',
+                    nowrap: true,
+                    cell: (deadline) => badgeHtml(statusOf(DEADLINE_STATUS, deadline.status).name, statusOf(DEADLINE_STATUS, deadline.status).color),
+                },
+                { title: 'Кто задал', cell: (deadline) => esc(deadline.createdByName || '—') },
+                {
+                    title: '',
+                    nowrap: true,
+                    cell: (deadline) => {
+                        if (deadline.status !== 'open' && deadline.status !== 'overdue') {
+                            return '';
+                        }
+                        return (allowed.completeDeadline ? buttonHtml('Исполнен', 'complete-deadline', 'data-id="' + deadline.id + '"') : '')
+                            + (allowed.cancelDeadline ? buttonHtml('Отменить', 'cancel-deadline', 'data-id="' + deadline.id + '"') : '');
+                    },
+                },
+            ];
+        }
+        if (tab === 'evidence') {
+            return [
+                {
+                    title: 'Доказательство',
+                    cell: (item) => linkHtml('/evidence.html?id=' + item.id, item.description) + (item.lost ? ' ' + badgeHtml('Утеряно', 'red') : ''),
+                },
+                { title: 'Тип', cell: (item) => esc(item.evidenceTypeName) },
+                {
+                    title: 'Допуск',
+                    nowrap: true,
+                    cell: (item) => badgeHtml(statusOf(ADMISSIBILITY, item.admissibilityStatus).name, statusOf(ADMISSIBILITY, item.admissibilityStatus).color),
+                },
+                { title: 'Держатель', cell: (item) => esc(item.currentCustodianName) },
+                { title: 'Место хранения', cell: (item) => esc(item.currentLocation) },
+                { title: 'Срок хранения', nowrap: true, cell: (item) => esc(formatDate(item.storageExpiresAt)) },
+                { title: 'Файлов', nowrap: true, cell: (item) => esc(item.fileCount) },
+            ];
+        }
+        return [
+            { title: 'Начало', nowrap: true, cell: (hearing) => linkHtml('/hearing.html?id=' + hearing.id, formatDateTime(hearing.startsAt)) },
+            { title: 'Окончание', nowrap: true, cell: (hearing) => esc(formatDateTime(hearing.endsAt)) },
             {
                 title: 'Статус',
                 nowrap: true,
-                cell: (deadline) => badgeHtml(statusOf(DEADLINE_STATUS, deadline.status).name, statusOf(DEADLINE_STATUS, deadline.status).color),
+                cell: (hearing) => badgeHtml(statusOf(HEARING_STATUS, hearing.status).name, statusOf(HEARING_STATUS, hearing.status).color),
             },
-            { title: 'Кто задал', cell: (deadline) => esc(deadline.createdByName || '—') },
-            {
-                title: '',
-                nowrap: true,
-                cell: (deadline) => {
-                    if (deadline.status !== 'open' && deadline.status !== 'overdue') {
-                        return '';
-                    }
-                    return (allowed.completeDeadline ? buttonHtml('Исполнен', 'complete-deadline', 'data-id="' + deadline.id + '"') : '')
-                        + (allowed.cancelDeadline ? buttonHtml('Отменить', 'cancel-deadline', 'data-id="' + deadline.id + '"') : '');
-                },
-            },
-        ], card.deadlines, { empty: 'Контрольные сроки не заданы' }));
+            { title: 'Судья', cell: (hearing) => esc(hearing.judgeName) },
+            { title: 'Зал', cell: (hearing) => esc(hearing.courtroomName) },
+            { title: 'Итог', cell: (hearing) => esc(hearing.resultSummary || '') },
+        ];
+    }
 
-        // Доказательства
-        panelBody('evidence').append(table([
-            {
-                title: 'Доказательство',
-                cell: (item) => linkHtml('/evidence.html?id=' + item.id, item.description) + (item.lost ? ' ' + badgeHtml('Утеряно', 'red') : ''),
-            },
-            { title: 'Тип', cell: (item) => esc(item.evidenceTypeName) },
-            {
-                title: 'Допуск',
-                nowrap: true,
-                cell: (item) => badgeHtml(statusOf(ADMISSIBILITY, item.admissibilityStatus).name, statusOf(ADMISSIBILITY, item.admissibilityStatus).color),
-            },
-            { title: 'Держатель', cell: (item) => esc(item.currentCustodianName) },
-            { title: 'Место хранения', cell: (item) => esc(item.currentLocation) },
-            { title: 'Срок хранения', nowrap: true, cell: (item) => esc(formatDate(item.storageExpiresAt)) },
-            { title: 'Файлов', nowrap: true, cell: (item) => esc(item.files.length) },
-        ], card.evidence, { empty: 'Доказательства не зарегистрированы' }));
+    /** Заполняет вкладки без записей постранично: прокурора, приговор и историю статусов. */
+    function fillPanels() {
+        const card = data.card;
+        const allowed = permissions(card.case);
 
         // Прокурор: действующее назначение и история
         const assignment = card.prosecutorAssignment;
@@ -285,20 +377,6 @@ startPage(async (ctx) => {
                 { title: 'Причина', cell: (item) => esc(item.reason || '') },
             ], data.assignments));
         }
-
-        // Заседания дела
-        panelBody('hearings').append(table([
-            { title: 'Начало', nowrap: true, cell: (hearing) => linkHtml('/hearing.html?id=' + hearing.id, formatDateTime(hearing.startsAt)) },
-            { title: 'Окончание', nowrap: true, cell: (hearing) => esc(formatDateTime(hearing.endsAt)) },
-            {
-                title: 'Статус',
-                nowrap: true,
-                cell: (hearing) => badgeHtml(statusOf(HEARING_STATUS, hearing.status).name, statusOf(HEARING_STATUS, hearing.status).color),
-            },
-            { title: 'Судья', cell: (hearing) => esc(hearing.judgeName) },
-            { title: 'Зал', cell: (hearing) => esc(hearing.courtroomName) },
-            { title: 'Итог', cell: (hearing) => esc(hearing.resultSummary || '') },
-        ], card.hearings, { empty: 'Заседания по делу не запланированы' }));
 
         // Приговор и архивная запись
         const verdictPanel = panelBody('verdict');
@@ -380,26 +458,18 @@ startPage(async (ctx) => {
         await reload();
     }
 
-    /** Варианты списка лиц по строке поиска: первые 100; в подписи — число дел лица. */
-    async function personOptions(text) {
-        const page = await get('/api/persons' + query({ query: text || '', size: 100 }));
-        return options(page.content.map((item) => ({ value: item.id, label: item.fullName + ' (дел: ' + item.caseCount + ')' })), {
-            placeholder: page.totalElements ? '— выберите лицо —' : 'Ничего не найдено',
-        }) + (page.totalElements > page.content.length ? '<option value="" disabled>Показаны первые 100 — уточните поиск</option>' : '');
-    }
-
-    /** Диалог добавления участника дела с процессуальной ролью (FR-05). */
+    /** Диалог добавления участника дела с процессуальной ролью (FR-05); лицо выбирают поиском по всему списку лиц. */
     async function linkPerson() {
         const today = toDateInput(new Date().toISOString());
         const linked = await formDialog({
             title: 'Добавление участника дела',
             submitText: 'Добавить',
             body: '<div class="form-grid">'
-                + field('Поиск лица', '<input id="person-search" type="search" placeholder="Фамилия или имя">', {
+                + field('Лицо', pickerHtml('personId', { placeholder: 'Фамилия или имя', required: true }), {
+                    required: true,
                     wide: true,
-                    hint: 'Лица нет в списке — сначала добавьте его в разделе «Лица»',
+                    hint: 'В подписи — число дел лица. Лица нет в списке — сначала добавьте его в разделе «Лица»',
                 })
-                + field('Лицо', '<select name="personId" id="person-select">' + await personOptions('') + '</select>', { required: true, wide: true })
                 + field('Процессуальная роль', select('proceduralRoleCode', dictOptions(ctx.dicts.proceduralRoles)), {
                     required: true,
                     hint: 'Роль хранится отдельно для каждой связи лица с делом',
@@ -408,7 +478,10 @@ startPage(async (ctx) => {
                 + field('Действует по', input('validTo', 'date', { attributes: 'min="' + today + '"' }))
                 + field('Заметка', textarea('note', { rows: 2 }), { wide: true })
                 + '</div>',
-            afterOpen: attachPersonSearch,
+            afterOpen: (form) => attachPicker(form.querySelector('.picker'), {
+                search: (text, page) => get('/api/persons' + query({ query: text, page, size: PICKER_PAGE })),
+                item: (person) => ({ value: person.id, label: person.fullName + ' (дел: ' + person.caseCount + ')' }),
+            }),
             onSubmit: (values) => post('/api/cases/' + caseId + '/persons', values),
         });
         if (linked) {
@@ -417,22 +490,9 @@ startPage(async (ctx) => {
         }
     }
 
-    /** Подставляет в список найденных лиц; запрос уходит после паузы в наборе. */
-    function attachPersonSearch(form) {
-        const search = form.querySelector('#person-search');
-        const list = form.querySelector('#person-select');
-        let timer;
-        search.addEventListener('input', () => {
-            window.clearTimeout(timer);
-            timer = window.setTimeout(async () => {
-                list.innerHTML = await personOptions(search.value.trim());
-            }, 300);
-        });
-    }
-
     /** Закрывает роль лица в деле: дата окончания — сегодня, запись об участии остаётся в истории. */
     async function unlinkPerson(personId, roleCode) {
-        const person = data.card.persons.find((item) => String(item.personId) === String(personId) && item.proceduralRoleCode === roleCode);
+        const person = rows.persons.find((item) => String(item.personId) === String(personId) && item.proceduralRoleCode === roleCode);
         const confirmed = await confirmDialog({
             title: 'Закрытие роли участника',
             text: 'Роль «' + esc(person.proceduralRoleName) + '» лица ' + esc(person.fullName)
@@ -486,7 +546,7 @@ startPage(async (ctx) => {
     /** Закрывает срок исполненным или отменяет его. */
     async function closeDeadline(deadlineId, action) {
         if (action === 'cancel') {
-            const deadline = data.card.deadlines.find((item) => String(item.id) === String(deadlineId));
+            const deadline = rows.deadlines.find((item) => String(item.id) === String(deadlineId));
             const confirmed = await confirmDialog({
                 title: 'Отмена срока',
                 text: 'Срок «' + esc(deadline.description) + '» будет отменён. Напоминания по нему больше не придут.',

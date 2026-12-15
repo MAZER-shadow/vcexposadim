@@ -7,6 +7,8 @@ import ru.se.ifmo.presumption.domain.entity.CaseDeadline
 import ru.se.ifmo.presumption.domain.enums.DeadlineStatus
 import ru.se.ifmo.presumption.dto.CreateDeadlineRequest
 import ru.se.ifmo.presumption.dto.DeadlineView
+import ru.se.ifmo.presumption.dto.PageRequest
+import ru.se.ifmo.presumption.dto.PageResponse
 import ru.se.ifmo.presumption.exception.BusinessRuleException
 import ru.se.ifmo.presumption.exception.NotFoundException
 import ru.se.ifmo.presumption.repository.CaseDeadlineRepository
@@ -28,11 +30,12 @@ class DeadlineService(
     private val current: CurrentEmployee,
 ) {
 
-    /** Сроки дела по возрастанию даты. */
+    /** Страница сроков дела по возрастанию даты — вкладка карточки дела. */
     @Transactional(readOnly = true)
-    fun listByCase(caseId: Long): List<DeadlineView> {
+    fun listByCase(caseId: Long, paging: PageRequest): PageResponse<DeadlineView> {
         access.requireRead(cases.getEntity(caseId))
-        return caseMapper.toDeadlineViews(deadlines.findByCaseIdOrderByDueAtAsc(caseId))
+        val page = deadlines.findByCaseIdOrderByDueAtAscDeadlineIdAsc(caseId, paging.toPageable())
+        return PageResponse(caseMapper.toDeadlineViews(page.content), page.number, page.size, page.totalElements, page.totalPages)
     }
 
     /** Задаёт новый контрольный срок. */

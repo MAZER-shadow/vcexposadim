@@ -5,10 +5,10 @@ import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import ru.se.ifmo.presumption.domain.entity.CriminalCase
-import ru.se.ifmo.presumption.domain.entity.Person
 import ru.se.ifmo.presumption.domain.enums.CaseStatusCode
 import ru.se.ifmo.presumption.domain.enums.RoleCode
 import ru.se.ifmo.presumption.dto.CaseCardView
+import ru.se.ifmo.presumption.dto.CaseCountsView
 import ru.se.ifmo.presumption.dto.CaseFilter
 import ru.se.ifmo.presumption.dto.CaseView
 import ru.se.ifmo.presumption.dto.ChangeCaseStatusRequest
@@ -31,7 +31,6 @@ import ru.se.ifmo.presumption.repository.EmployeeRepository
 import ru.se.ifmo.presumption.repository.EmployeeRoleRepository
 import ru.se.ifmo.presumption.repository.EvidenceRepository
 import ru.se.ifmo.presumption.repository.HearingRepository
-import ru.se.ifmo.presumption.repository.PersonRepository
 import ru.se.ifmo.presumption.repository.ProsecutorAssignmentRepository
 import ru.se.ifmo.presumption.security.CurrentEmployee
 import ru.se.ifmo.presumption.service.policy.CaseAccessPolicy
@@ -51,7 +50,6 @@ import java.util.Locale
 class CaseService(
     private val cases: CriminalCaseRepository,
     private val casePersons: CasePersonRepository,
-    private val persons: PersonRepository,
     private val deadlines: CaseDeadlineRepository,
     private val history: CaseStatusHistoryRepository,
     private val evidence: EvidenceRepository,
@@ -64,24 +62,26 @@ class CaseService(
     private val current: CurrentEmployee,
     private val access: CaseAccessPolicy,
     private val mapper: CaseMapper,
-    private val evidenceMapper: EvidenceMapper,
-    private val hearingMapper: HearingMapper,
     private val em: EntityManager,
 ) {
 
-    /** Реестр дел с фильтрами. Следователь видит свои дела, прокурор — назначенные ему. */
+    /**
+     * Реестр дел с фильтрами. Следователь видит свои дела, прокурор — назначенные ему:
+     * отбор по идентификаторам ([CaseFilter.ids]) не расширяет доступ, а только сужает его.
+     */
     @Transactional(readOnly = true)
     fun list(filter: CaseFilter): PageResponse<CaseView> {
-        val pattern = filter.query?.trim()?.lowercase(Locale.ROOT)?.let { likePattern(it) }
+        val pattern = filter.query?.trim()?.takeIf { it.isNotEmpty() }?.let { likePattern(it) }
         val pageable = filter.paging().toPageable()
         // Категорию можно задать кодом из справочника — интерфейс не знает идентификаторов строк справочника
         val categoryId = filter.categoryId ?: filter.categoryCode?.trim()?.takeIf { it.isNotEmpty() }?.let { dictionary.categoryId(it) }
+        val statusCodes = statusCodesOf(filter.statusCode)
 
         val visibleIds = access.visibleCaseIds()
         if (visibleIds != null) {
             // Прокурор видит только назначенные ему дела — их немного, отбираем в памяти
             if (visibleIds.isEmpty()) return PageResponse(emptyList(), pageable.pageNumber, pageable.pageSize, 0, 0)
-            val matched = cases.findAllById(visibleIds).filter { matches(it, filter, pattern, categoryId) }
+            val matched = cases.findAllById(visibleIds).filter { matches(it, statusCodes, filter, pattern, categoryId) }
             val page = matched.sortedWith(compareByDescending<CriminalCase> { it.registrationDate }.thenByDescending { it.caseId })
                 .drop(pageable.pageNumber * pageable.pageSize).take(pageable.pageSize)
             return PageResponse(mapper.toCaseViews(page), pageable.pageNumber, pageable.pageSize, matched.size.toLong(), pages(matched.size, pageable.pageSize))
@@ -90,27 +90,28 @@ class CaseService(
         // До этой строки дошли те, кто видит все дела, и следователь: он видит только свои
         val seesEverything = access.seesAllCases()
         val investigatorId = if (!seesEverything) current.requireId() else filter.investigatorId
-        return cases.search(filter.statusCode, investigatorId, categoryId, pattern, pageable).toResponse(mapper::toCaseView)
+        return cases.search(statusCodes, investigatorId, categoryId, filter.ids, pattern, pageable).toResponse(mapper::toCaseView)
     }
 
-    /** Карточка дела: участники, сроки, доказательства, прокурор, заседания и история статусов. */
+    /**
+     * Карточка дела: дело, назначенный прокурор, история статусов и числа записей для ярлыков вкладок.
+     * Сами участники, сроки, доказательства и заседания каждая вкладка грузит своей страницей.
+     */
     @Transactional(readOnly = true)
     fun getCard(id: Long): CaseCardView {
         val entity = getEntity(id)
         access.requireRead(entity)
 
-        val links = casePersons.findByIdCaseId(id)
-        val personsById: Map<Long, Person> = persons.findAllById(links.map { it.id.personId }).mapNotNull { p -> p.personId?.let { it to p } }.toMap()
-        val caseNumbers = mapOf(id to entity.caseNumber)
-
         return CaseCardView(
             case = mapper.toCaseView(entity),
-            persons = mapper.toCasePersonViews(links, personsById),
-            deadlines = mapper.toDeadlineViews(deadlines.findByCaseIdOrderByDueAtAsc(id)),
-            evidence = evidenceMapper.toEvidenceViews(evidence.findByCaseIdOrderByReceivedAtDesc(id), caseNumbers),
             prosecutorAssignment = assignments.findByCaseIdAndEndedAtIsNull(id)?.let(mapper::toAssignmentView),
-            hearings = hearingMapper.toHearingViews(hearings.findByCaseIdOrderByStartsAtAsc(id), caseNumbers),
             statusHistory = statusHistory(id),
+            counts = CaseCountsView(
+                persons = casePersons.countByIdCaseId(id),
+                deadlines = deadlines.countByCaseId(id),
+                evidence = evidence.countByCaseId(id),
+                hearings = hearings.countByCaseId(id),
+            ),
         )
     }
 
@@ -266,8 +267,10 @@ class CaseService(
         }
     }
 
-    private fun matches(entity: CriminalCase, filter: CaseFilter, pattern: String?, categoryId: Long?): Boolean {
-        if (filter.statusCode != null && dictionary.status(entity.statusId).code != filter.statusCode) return false
+    /** Те же фильтры, что и в запросе реестра, — для дел, отобранных в памяти (прокурор видит только назначенные ему). */
+    private fun matches(entity: CriminalCase, statusCodes: List<String>?, filter: CaseFilter, pattern: String?, categoryId: Long?): Boolean {
+        if (statusCodes != null && dictionary.status(entity.statusId).code !in statusCodes) return false
+        if (!filter.ids.isNullOrEmpty() && entity.caseId !in filter.ids) return false
         if (filter.investigatorId != null && entity.investigatorId != filter.investigatorId) return false
         if (categoryId != null && entity.categoryId != categoryId) return false
         if (pattern != null) {
@@ -277,7 +280,10 @@ class CaseService(
         return true
     }
 
-    private fun likePattern(value: String): String = "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    /** Коды статусов из фильтра — один или несколько через запятую; `null` — фильтра по статусу нет. */
+    private fun statusCodesOf(statusCode: String?): List<String>? =
+        statusCode?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
+
 
     private fun pages(total: Int, size: Int): Int = if (total == 0) 0 else (total + size - 1) / size
 }

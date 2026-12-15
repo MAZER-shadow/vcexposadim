@@ -8,7 +8,6 @@ import ru.se.ifmo.presumption.domain.entity.Role
 import ru.se.ifmo.presumption.domain.entity.Courtroom
 import ru.se.ifmo.presumption.domain.entity.Department
 import ru.se.ifmo.presumption.domain.enums.CaseStatusCode
-import ru.se.ifmo.presumption.domain.enums.RoleCode
 import ru.se.ifmo.presumption.dto.CourtroomView
 import ru.se.ifmo.presumption.dto.CreateCourtroomRequest
 import ru.se.ifmo.presumption.dto.CreateDepartmentRequest
@@ -45,15 +44,8 @@ class DictionaryService(
     private val employees: EmployeeRepository,
 ) {
 
-    /** Идентификатор роли по коду. */
-    fun roleId(code: RoleCode): Long = roles.findByCode(code.code)?.roleId ?: missing("роль", code.code)
-
     /** Идентификатор статуса дела по коду. */
     fun statusId(code: CaseStatusCode): Long = statuses.findByCode(code.code)?.statusId ?: missing("статус дела", code.code)
-
-    /** Статус дела по строковому коду из запроса; неизвестный код — ошибка проверки. */
-    fun statusByCode(code: String): CaseStatus =
-        statuses.findByCode(code.trim()) ?: throw ValidationException("Неизвестный статус дела: $code")
 
     /** Статус дела по идентификатору. */
     fun status(statusId: Long): CaseStatus = statuses.findById(statusId).orElse(null) ?: missingById("статус дела", statusId)
@@ -61,25 +53,23 @@ class DictionaryService(
     /** Идентификатор категории по коду. */
     fun categoryId(code: String): Long = categories.findByCode(code.trim())?.categoryId ?: throw ValidationException("Неизвестная категория дела: $code")
 
-    /** Название категории по идентификатору. */
-    fun categoryName(categoryId: Long): String? = categories.findById(categoryId).orElse(null)?.name
-
     /** Идентификатор процессуальной роли по коду. */
     fun proceduralRoleId(code: String): Long =
         proceduralRoles.findByCode(code.trim())?.proceduralRoleId ?: throw ValidationException("Неизвестная процессуальная роль: $code")
-
-    /** Название процессуальной роли по идентификатору. */
-    fun proceduralRoleName(id: Long): String? = proceduralRoles.findById(id).orElse(null)?.name
 
     /** Идентификатор типа доказательства по коду. */
     fun evidenceTypeId(code: String): Long =
         evidenceTypes.findByCode(code.trim())?.evidenceTypeId ?: throw ValidationException("Неизвестный тип доказательства: $code")
 
-    /** Название типа доказательства по идентификатору. */
-    fun evidenceTypeName(id: Long): String? = evidenceTypes.findById(id).orElse(null)?.name
-
     /** Название подразделения по идентификатору. */
     fun departmentName(id: Long?): String? = id?.let { departments.findById(it).orElse(null)?.name }
+
+    /** Названия нескольких подразделений одним запросом. */
+    fun departmentNames(ids: Collection<Long>): Map<Long, String> {
+        val unique = ids.filterNotNull().distinct()
+        if (unique.isEmpty()) return emptyMap()
+        return departments.findAllById(unique).mapNotNull { d -> d.departmentId?.let { it to d.name } }.toMap()
+    }
 
     /** ФИО сотрудника по идентификатору. */
     fun employeeName(id: Long?): String? = id?.let { employees.findById(it).orElse(null)?.fullName() }

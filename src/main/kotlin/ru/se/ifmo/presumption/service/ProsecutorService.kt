@@ -8,10 +8,13 @@ import ru.se.ifmo.presumption.dbfn.ProsecutorFunctionRepository
 import ru.se.ifmo.presumption.domain.entity.ProsecutorCategory
 import ru.se.ifmo.presumption.domain.entity.ProsecutorCategoryId
 import ru.se.ifmo.presumption.domain.entity.ProsecutorProfile
+import ru.se.ifmo.presumption.domain.entity.fullNameOf
 import ru.se.ifmo.presumption.domain.enums.RoleCode
 import ru.se.ifmo.presumption.dto.AssignmentView
 import ru.se.ifmo.presumption.dto.AssignProsecutorRequest
 import ru.se.ifmo.presumption.dto.CodeNameView
+import ru.se.ifmo.presumption.dto.PageRequest
+import ru.se.ifmo.presumption.dto.PageResponse
 import ru.se.ifmo.presumption.dto.ProsecutorCandidateView
 import ru.se.ifmo.presumption.dto.ProsecutorProfileView
 import ru.se.ifmo.presumption.dto.RecommendationView
@@ -24,10 +27,10 @@ import ru.se.ifmo.presumption.repository.EmployeeRepository
 import ru.se.ifmo.presumption.repository.EmployeeRoleRepository
 import ru.se.ifmo.presumption.repository.ProsecutorAssignmentRepository
 import ru.se.ifmo.presumption.repository.ProsecutorCategoryRepository
+import ru.se.ifmo.presumption.repository.ProsecutorListRow
 import ru.se.ifmo.presumption.repository.ProsecutorProfileRepository
 import ru.se.ifmo.presumption.security.CurrentEmployee
 import ru.se.ifmo.presumption.service.policy.CaseAccessPolicy
-import java.util.Locale
 
 /**
  * Прокуроры (UC-4): профили, рекомендации и назначения.
@@ -51,20 +54,18 @@ class ProsecutorService(
     private val access: CaseAccessPolicy,
 ) {
 
-    /** Профили всех прокуроров. */
+    /** Страница списка прокуроров с поиском по ФИО; данные страницы читаются несколькими запросами на весь список. */
     @Transactional(readOnly = true)
-    fun listProfiles(query: String?): List<ProsecutorProfileView> {
-        val needle = query?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        return profiles.findAll()
-            .map { toView(it) }
-            .filter { needle.isEmpty() || it.fullName.lowercase(Locale.ROOT).contains(needle) }
-            .sortedBy { it.fullName }
+    fun listProfiles(query: String?, paging: PageRequest): PageResponse<ProsecutorProfileView> {
+        val needle = query?.trim()?.takeIf { it.isNotEmpty() }?.let(::likePattern)
+        val page = profiles.searchRows(needle, paging.toPageable())
+        return PageResponse(toViews(page.content), page.number, page.size, page.totalElements, page.totalPages)
     }
 
     /** Профиль одного прокурора. */
     @Transactional(readOnly = true)
     fun getProfile(employeeId: Long): ProsecutorProfileView =
-        toView(profiles.findById(employeeId).orElse(null) ?: throw NotFoundException("Профиль прокурора не найден"))
+        toViews(listOf(profiles.findRowByEmployeeId(employeeId) ?: throw NotFoundException("Профиль прокурора не найден"))).first()
 
     /** Ведёт специализацию, доступность и лимит нагрузки прокурора (FR-12). */
     @PreAuthorize("hasAnyRole('PROSECUTOR_HEAD','ADMIN')")
@@ -82,13 +83,13 @@ class ProsecutorService(
         profile.maxActiveCases = request.maxActiveCases
         profile.isAvailable = request.available
         profile.specializationNote = request.specializationNote?.trim()?.ifBlank { null }
-        val saved = profiles.saveAndFlush(profile)
+        profiles.saveAndFlush(profile)
 
         prosecutorCategories.deleteByIdEmployeeId(employeeId)
         categoryIds.forEach { categoryId ->
             prosecutorCategories.save(ProsecutorCategory().also { it.id = ProsecutorCategoryId(employeeId, categoryId) })
         }
-        return toView(saved)
+        return getProfile(employeeId)
     }
 
     /** Подбирает кандидатов через `fn_recommend_prosecutor` (FR-13). */
@@ -137,25 +138,28 @@ class ProsecutorService(
         return caseMapper.toAssignmentViews(assignments.findByCaseIdOrderByAssignedAtDesc(caseId))
     }
 
-    private fun toView(profile: ProsecutorProfile): ProsecutorProfileView {
-        val employeeId = profile.employeeId
-        val categoryCodes = prosecutorCategories.findCategoryCodes(employeeId).sorted()
-        val names = categories.findAll().associate { it.code to it.name }
-        return ProsecutorProfileView(
-            employeeId = employeeId,
-            fullName = employeeName(employeeId),
-            maxActiveCases = profile.maxActiveCases,
-            available = profile.isAvailable,
-            specializationNote = profile.specializationNote,
-            categories = categoryCodes.map { CodeNameView(it, names[it] ?: it) },
-            activeAssignments = assignments.countByProsecutorIdAndEndedAtIsNull(employeeId),
-            active = employees.findById(employeeId).map { it.isActive }.orElse(false),
-        )
+    /**
+     * Профили списком: специализации и нагрузка всех прокуроров читаются двумя запросами
+     * на весь список, а не двумя на каждого.
+     */
+    private fun toViews(rows: List<ProsecutorListRow>): List<ProsecutorProfileView> {
+        val ids = rows.map { it.employeeId }
+        if (ids.isEmpty()) return emptyList()
+        val categories = prosecutorCategories.findCategoriesByEmployeeIds(ids).groupBy({ it.employeeId })
+        val load = assignments.countActiveByProsecutorIds(ids).associate { it.prosecutorId to it.activeAssignments }
+        return rows.map { row ->
+            ProsecutorProfileView(
+                employeeId = row.employeeId,
+                fullName = fullNameOf(row.lastName, row.firstName, row.middleName),
+                maxActiveCases = row.maxActiveCases,
+                available = row.isAvailable,
+                specializationNote = row.specializationNote,
+                categories = categories[row.employeeId].orEmpty().map { CodeNameView(it.code, it.name) },
+                activeAssignments = load[row.employeeId] ?: 0,
+                active = row.isActive,
+            )
+        }
     }
-
-    /** ФИО сотрудника или пустая строка, если он не найден. */
-    private fun employeeName(employeeId: Long): String =
-        employees.findById(employeeId).map { it.fullName() }.orElse("")
 
     private fun ProsecutorCandidateRow.toView() = ProsecutorCandidateView(prosecutorId, fullName, activeCases, maxActiveCases, specializationMatch)
 }

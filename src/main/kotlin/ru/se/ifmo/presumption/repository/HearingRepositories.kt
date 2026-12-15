@@ -20,9 +20,6 @@ interface CourtroomRepository : JpaRepository<Courtroom, Long> {
     /** Все активные залы по названию. */
     fun findByIsActiveTrueOrderByName(): List<Courtroom>
 
-    /** Активные залы постранично. */
-    fun findByIsActiveTrueOrderByName(pageable: Pageable): Page<Courtroom>
-
     /** Все залы: сначала активные, затем по названию — для администрирования залов. */
     fun findAllByOrderByIsActiveDescNameAsc(): List<Courtroom>
 }
@@ -30,8 +27,11 @@ interface CourtroomRepository : JpaRepository<Courtroom, Long> {
 /** Заседания. */
 interface HearingRepository : JpaRepository<Hearing, Long> {
 
-    /** Заседания дела в хронологическом порядке — для карточки дела (FR-18). */
-    fun findByCaseIdOrderByStartsAtAsc(caseId: Long): List<Hearing>
+    /** Заседания дела постранично в хронологическом порядке — вкладка карточки дела (FR-18). */
+    fun findByCaseIdOrderByStartsAtAscHearingIdAsc(caseId: Long, pageable: Pageable): Page<Hearing>
+
+    /** Число заседаний дела — ярлык вкладки в карточке дела. */
+    fun countByCaseId(caseId: Long): Long
 
     /** Заседания нескольких дел — календарь для сотрудника с ограниченным доступом. */
     fun findByCaseIdInOrderByStartsAtAsc(caseIds: Collection<Long>): List<Hearing>
@@ -39,6 +39,7 @@ interface HearingRepository : JpaRepository<Hearing, Long> {
     /**
      * Календарь заседаний с фильтрами (FR-15). Любой фильтр может быть пустым.
      * Границы периода [from] и [to] всегда заданы: заседания, пересекающиеся с периодом.
+     * Второй ключ сортировки — идентификатор: у заседаний с одним началом страницы иначе повторяли бы строки.
      */
     @Query(
         """
@@ -49,7 +50,7 @@ interface HearingRepository : JpaRepository<Hearing, Long> {
           and (:status is null or h.status = :status)
           and h.endsAt > :from
           and h.startsAt < :to
-        order by h.startsAt
+        order by h.startsAt, h.hearingId
         """,
     )
     fun search(

@@ -156,9 +156,9 @@ function setupNotifications() {
             + '<div>' + esc(alert.subject) + '</div><div class="muted">' + esc(alert.body) + '</div><time>' + esc(new Date(alert.createdAt).toLocaleString('ru-RU')) + '</time>'
             + (alert.read ? '' : '<button type="button" class="btn-link" data-read="alert" data-id="' + alert.id + '">Отметить прочитанным</button>')
             + '</div></div>').join('');
-        panel.innerHTML = '<div class="dropdown-header">Уведомления о заседаниях</div>'
+        panel.innerHTML = '<div class="dropdown-header">Уведомления о заседаниях<a class="btn-link" href="/notifications.html">Все уведомления →</a></div>'
             + (noteItems || '<div class="dropdown-empty">Уведомлений нет</div>')
-            + '<div class="dropdown-header">Напоминания о сроках и хранении</div>'
+            + '<div class="dropdown-header">Напоминания о сроках и хранении<a class="btn-link" href="/notifications.html?tab=alerts">Все напоминания →</a></div>'
             + (alertItems || '<div class="dropdown-empty">Напоминаний нет</div>');
     }
 

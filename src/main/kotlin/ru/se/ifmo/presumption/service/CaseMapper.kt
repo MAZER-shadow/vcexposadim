@@ -76,11 +76,11 @@ class CaseMapper(
     /** Одно дело; используется там, где нужно получить представление после изменения. */
     fun toCaseView(entity: CriminalCase): CaseView = toCaseViews(listOf(entity)).first()
 
-    /** Участники дела; роли и имена лиц загружаются пачкой. */
+    /** Участники дела в порядке запроса; роли и имена лиц загружаются пачкой. */
     fun toCasePersonViews(links: List<CasePerson>, persons: Map<Long, Person>): List<CasePersonView> {
         val roleById = proceduralRoles.findAllById(links.map { it.id.proceduralRoleId }).associateBy { it.proceduralRoleId }
         val today = LocalDate.now()
-        return links.sortedBy { it.id.personId }.map { link ->
+        return links.map { link ->
             val person = persons[link.id.personId]
             val role = roleById[link.id.proceduralRoleId]
             val validTo = link.validTo

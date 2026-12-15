@@ -85,13 +85,6 @@ export const PROCEDURAL_ROLE = {
 /** Цвет метки процессуальной роли участника дела. */
 export const PROCEDURAL_ROLE_COLORS = { suspect: 'amber', accused: 'red', victim: 'violet', witness: 'blue', other: 'gray' };
 
-/** События уведомлений о заседаниях. */
-export const NOTIFICATION_EVENT = {
-    HEARING_CREATED: 'Назначено заседание',
-    HEARING_RESCHEDULED: 'Заседание перенесено',
-    HEARING_CANCELLED: 'Заседание отменено',
-};
-
 /** Действия журнала аудита. */
 export const AUDIT_ACTION = {
     INSERT: 'Создание',
@@ -288,13 +281,6 @@ export function toDateTimeInput(value) {
         + 'T' + TWO(date.getHours()) + ':' + TWO(date.getMinutes());
 }
 
-/** Сегодняшняя дата плюс несколько дней — в формате поля ввода даты. */
-export function daysFromNow(days) {
-    const date = new Date();
-    date.setDate(date.getDate() + days);
-    return toDateInput(date.getFullYear() + '-' + TWO(date.getMonth() + 1) + '-' + TWO(date.getDate()));
-}
-
 /** Размер файла в килобайтах или мегабайтах. */
 export function formatBytes(bytes) {
     if (bytes === null || bytes === undefined) {
@@ -312,9 +298,4 @@ export function formatBytes(bytes) {
 /** Русское название и цвет по коду из справочника-объекта вида {name, color}; неизвестный код показывается как есть. */
 export function statusOf(dictionary, code) {
     return dictionary[code] || { name: code || '—', color: 'gray' };
-}
-
-/** Доля в процентах с одним знаком. */
-export function percent(part, total) {
-    return total ? Math.round((part * 1000) / total) / 10 : 0;
 }

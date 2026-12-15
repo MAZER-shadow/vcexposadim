@@ -82,8 +82,12 @@ class Employee {
     var createdAt: Instant = Instant.now()
 
     /** ФИО одной строкой, для карточек и списков. */
-    fun fullName(): String = listOf(lastName, firstName, middleName).mapNotNull { it?.takeIf(String::isNotBlank) }.joinToString(" ")
+    fun fullName(): String = fullNameOf(lastName, firstName, middleName)
 }
+
+/** ФИО одной строкой из частей: части разделяются пробелом, пустые пропускаются. */
+fun fullNameOf(lastName: String, firstName: String, middleName: String?): String =
+    listOf(lastName, firstName, middleName).mapNotNull { it?.takeIf(String::isNotBlank) }.joinToString(" ")
 
 /** Составной ключ связи «сотрудник — роль». */
 @Embeddable

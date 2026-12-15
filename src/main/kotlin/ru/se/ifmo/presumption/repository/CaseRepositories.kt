@@ -5,7 +5,6 @@ import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.CrudRepository
-import org.springframework.data.repository.Repository
 import org.springframework.data.repository.query.Param
 import ru.se.ifmo.presumption.domain.entity.CaseCategory
 import ru.se.ifmo.presumption.domain.entity.CaseDeadline
@@ -53,17 +52,24 @@ interface CriminalCaseRepository : JpaRepository<CriminalCase, Long> {
     /** Дело по уникальному номеру. */
     fun findByCaseNumber(caseNumber: String): CriminalCase?
 
+    /** Идентификаторы дел, которые ведёт следователь, — так ограничивают доступ в списках. */
+    @Query("select c.caseId from CriminalCase c where c.investigatorId = :investigatorId")
+    fun findCaseIdsByInvestigatorId(@Param("investigatorId") investigatorId: Long): List<Long>
+
     /**
      * Поиск дел с фильтрами. Любой фильтр может быть пустым — тогда он не применяется.
+     * [statusCodes] — дело в одном из этих статусов; [ids] — только заданные дела, так журнал
+     * узнаёт номера дел по идентификаторам из записей страницы (доступ сотрудника учитывается тоже здесь).
      * [query] ищется в номере дела и кратком описании; символы `%` и `_` в нём экранированы.
      */
     @Query(
         """
         select c from CriminalCase c
         join CaseStatus s on s.statusId = c.statusId
-        where (:statusCode is null or s.code = :statusCode)
+        where (:statusCodes is null or s.code in :statusCodes)
           and (:investigatorId is null or c.investigatorId = :investigatorId)
           and (:categoryId is null or c.categoryId = :categoryId)
+          and (:ids is null or c.caseId in :ids)
           and (:query is null
                or lower(c.caseNumber) like :query escape '\'
                or lower(coalesce(c.shortDescription, '')) like :query escape '\')
@@ -71,9 +77,10 @@ interface CriminalCaseRepository : JpaRepository<CriminalCase, Long> {
         """,
     )
     fun search(
-        @Param("statusCode") statusCode: String?,
+        @Param("statusCodes") statusCodes: List<String>?,
         @Param("investigatorId") investigatorId: Long?,
         @Param("categoryId") categoryId: Long?,
+        @Param("ids") ids: List<Long>?,
         @Param("query") query: String?,
         pageable: Pageable,
     ): Page<CriminalCase>
@@ -82,22 +89,46 @@ interface CriminalCaseRepository : JpaRepository<CriminalCase, Long> {
 /** Физические лица. */
 interface PersonRepository : JpaRepository<Person, Long> {
 
-    /** Поиск по фамилии и имени; [pattern] — уже обрамлён символами `%`. */
+    /**
+     * Поиск по фамилии и имени; [pattern] — уже обрамлён символами `%` и в нижнем регистре.
+     * [ids] — только заданные лица: так журнал узнаёт фамилии по идентификаторам из записей страницы.
+     */
     @Query(
         """
         select p from Person p
-        where lower(p.lastName) like lower(:pattern) or lower(p.firstName) like lower(:pattern)
+        where (:ids is null or p.personId in :ids)
+          and (:pattern is null or lower(p.lastName) like :pattern escape '\' or lower(p.firstName) like :pattern escape '\')
         order by p.lastName, p.firstName, p.personId
         """,
     )
-    fun search(@Param("pattern") pattern: String, pageable: Pageable): Page<Person>
+    fun search(@Param("pattern") pattern: String?, @Param("ids") ids: List<Long>?, pageable: Pageable): Page<Person>
 
     /**
-     * Представление `v_person_case_status`: в каких делах участвует лицо и с какой ролью.
+     * Представление `v_person_case_status`: страница дел лица с его ролью в каждом.
      * Роль и итог суда возвращаются раздельно, признака «виновен» нет (FR-23).
+     * Право доступа применяется до разбиения на страницы: [seesAll] — ограничений нет,
+     * иначе остаются дела из [readableIds]. Отдельное дело может занимать несколько строк —
+     * по роли в каждой, поэтому сортировка заканчивается кодом роли.
      */
-    @Query(nativeQuery = true, value = "select * from v_person_case_status where person_id = :personId order by case_number")
-    fun personCaseStatus(@Param("personId") personId: Long): List<PersonCaseStatusRow>
+    @Query(
+        nativeQuery = true,
+        countQuery = """
+            SELECT count(*)
+              FROM v_person_case_status s
+             WHERE s.person_id = :personId AND (:seesAll = TRUE OR s.case_id IN (:readableIds))
+            """,
+        value = """
+            SELECT * FROM v_person_case_status s
+             WHERE s.person_id = :personId AND (:seesAll = TRUE OR s.case_id IN (:readableIds))
+             ORDER BY s.case_number, s.procedural_role_code
+            """,
+    )
+    fun personCaseStatus(
+        @Param("personId") personId: Long,
+        @Param("seesAll") seesAll: Boolean,
+        @Param("readableIds") readableIds: Collection<Long>,
+        pageable: Pageable,
+    ): Page<PersonCaseStatusRow>
 }
 
 /** Строка представления `v_person_case_status`. */
@@ -117,24 +148,35 @@ interface PersonCaseStatusRow {
 /** Участники дел. */
 interface CasePersonRepository : JpaRepository<CasePerson, CasePersonId> {
 
-    /** Все связи дела: кто и в какой роли участвует. */
-    fun findByIdCaseId(caseId: Long): List<CasePerson>
-
-    /** Все роли лица в конкретном деле. */
-    fun findByIdCaseIdAndIdPersonId(caseId: Long, personId: Long): List<CasePerson>
-
-    /** Все дела, в которых участвует лицо. */
-    fun findByIdPersonId(personId: Long): List<CasePerson>
-
     /** В скольких связях участвует лицо. */
     fun countByIdPersonId(personId: Long): Long
+
+    /** Число участников дела — ярлык вкладки в карточке дела. */
+    fun countByIdCaseId(caseId: Long): Long
+
+    /**
+     * Страница участников дела по ФИО — вкладка карточки дела.
+     * Последние ключи сортировки — идентификаторы лица и роли: у тёзок и у лица с несколькими
+     * ролями страницы иначе повторяли бы строки.
+     */
+    @Query(
+        """
+        select cp from CasePerson cp join Person p on p.personId = cp.id.personId
+        where cp.id.caseId = :caseId
+        order by p.lastName, p.firstName, p.middleName, cp.id.personId, cp.id.proceduralRoleId
+        """,
+    )
+    fun findPageByCaseId(@Param("caseId") caseId: Long, pageable: Pageable): Page<CasePerson>
 }
 
 /** Контрольные сроки дел. */
 interface CaseDeadlineRepository : JpaRepository<CaseDeadline, Long> {
 
-    /** Сроки дела по возрастанию даты. */
-    fun findByCaseIdOrderByDueAtAsc(caseId: Long): List<CaseDeadline>
+    /** Сроки дела по возрастанию даты; у строк с одной датой порядок задаёт идентификатор. */
+    fun findByCaseIdOrderByDueAtAscDeadlineIdAsc(caseId: Long, pageable: Pageable): Page<CaseDeadline>
+
+    /** Число сроков дела — ярлык вкладки в карточке дела. */
+    fun countByCaseId(caseId: Long): Long
 }
 
 /**

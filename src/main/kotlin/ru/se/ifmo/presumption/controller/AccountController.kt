@@ -3,6 +3,7 @@ package ru.se.ifmo.presumption.controller
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
+import org.springdoc.core.annotations.ParameterObject
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.security.access.prepost.PreAuthorize
@@ -31,27 +32,32 @@ import ru.se.ifmo.presumption.service.DictionaryService
 class AccountController(private val accounts: AccountService) {
 
     /** Справочник сотрудников для форм: держатель доказательства, судья, прокурор. */
-    @Operation(summary = "Активные сотрудники", description = "Можно искать по ФИО и логину")
+    @Operation(
+        summary = "Активные сотрудники",
+        description = "Поиск по ФИО и логину и отбор по роли делает сервер; ids — вернуть только сотрудников с этими идентификаторами",
+    )
     @GetMapping("/employees")
     fun listEmployees(
-        @Parameter(description = "Поиск по ФИО и логину") query: String?,
-        @Parameter(description = "Номер страницы, начиная с 0") page: Int = 0,
-        @Parameter(description = "Размер страницы, 1…100") size: Int = 20,
-    ) = accounts.listActive(PageRequest(page, size), query)
+        @Parameter(description = "Поиск по ФИО и логину") @RequestParam(required = false) query: String?,
+        @Parameter(description = "Код роли, например JUDGE или INVESTIGATOR") @RequestParam(required = false) role: String?,
+        @Parameter(description = "Идентификаторы сотрудников через запятую") @RequestParam(required = false) ids: List<Long>?,
+        @ParameterObject paging: PageRequest,
+    ) = accounts.listActive(paging, query, role, ids)
 
     /** Сотрудник по идентификатору. */
     @Operation(summary = "Сотрудник по идентификатору")
     @GetMapping("/employees/{id}")
     fun getEmployee(@PathVariable id: Long) = accounts.get(id)
 
-    /** Все учётные записи, включая заблокированные. */
-    @Operation(summary = "Все учётные записи (администратор)")
+    /** Все учётные записи, включая заблокированных. */
+    @Operation(summary = "Все учётные записи (администратор)", description = "Поиск по ФИО и логину; ids — вернуть только сотрудников с этими идентификаторами")
     @PreAuthorize("hasRole('ADMIN')")
     @GetMapping("/admin/accounts")
     fun listAccounts(
-        @Parameter(description = "Номер страницы, начиная с 0") page: Int = 0,
-        @Parameter(description = "Размер страницы, 1…100") size: Int = 20,
-    ) = accounts.list(PageRequest(page, size))
+        @Parameter(description = "Поиск по ФИО и логину") @RequestParam(required = false) query: String?,
+        @Parameter(description = "Идентификаторы сотрудников через запятую") @RequestParam(required = false) ids: List<Long>?,
+        @ParameterObject paging: PageRequest,
+    ) = accounts.list(paging, query, ids)
 
     /** Создаёт учётную запись с ролями. */
     @Operation(summary = "Создать учётную запись (администратор)")

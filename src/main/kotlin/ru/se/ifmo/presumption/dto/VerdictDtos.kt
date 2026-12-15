@@ -50,7 +50,7 @@ data class ArchiveRecordView(
     val annotation: String?,
 )
 
-/** Фильтр поиска по архиву (FR-20). Все параметры необязательные и комбинируются. */
+/** Фильтр поиска по архиву (FR-20). Все параметры необязательные и комбинируются; результат — постранично. */
 data class ArchiveSearchRequest(
     @field:Schema(description = "Статья УК", example = "158.1") val articleCode: String? = null,
     @field:Schema(description = "Идентификатор судьи") val judgeId: Long? = null,
@@ -58,11 +58,16 @@ data class ArchiveSearchRequest(
     @field:Schema(description = "Год приговора", example = "2026") val year: Int? = null,
     @field:Schema(description = "Минимальный срок наказания в месяцах") val minMonths: Int? = null,
     @field:Schema(description = "Максимальный срок наказания в месяцах") val maxMonths: Int? = null,
-)
+    @field:Schema(description = "Номер страницы, начиная с 0", defaultValue = "0") val page: Int = 0,
+    @field:Schema(description = "Размер страницы, 1…100", defaultValue = "20") val size: Int = 20,
+) {
+    /** Параметры разбиения страницы. */
+    fun paging(): PageRequest = PageRequest(page, size)
+}
 
 /** Строка результата поиска по архиву. */
 data class ArchiveRowView(
-    @field:Schema(description = "Идентификатор дела; по нему открывается карточка") val caseId: Long?,
+    @field:Schema(description = "Идентификатор дела; по нему открывается карточка") val caseId: Long,
     val archiveNumber: String,
     val caseNumber: String,
     val articleCode: String,
@@ -70,12 +75,6 @@ data class ArchiveRowView(
     val outcome: String,
     val imprisonmentMonths: Int?,
     val judgeName: String,
-)
-
-/** Результат поиска по архиву: строки или сообщение, что ничего не найдено. */
-data class ArchiveSearchResultView(
-    val rows: List<ArchiveRowView>,
-    @field:Schema(description = "Сообщение, когда по фильтрам ничего не найдено") val message: String?,
 )
 
 /** Показатели одного судьи за период (FR-21). */

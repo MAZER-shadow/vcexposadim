@@ -5,7 +5,6 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import org.springdoc.core.annotations.ParameterObject
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
-import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -33,14 +32,11 @@ class NotificationController(
     private val current: CurrentEmployee,
 ) {
 
-    /** Уведомления о заседаниях. */
-    @Operation(summary = "Уведомления о заседаниях", description = "С непрочитанными: unread=true")
+    /** Уведомления о заседаниях; постранично, можно только непрочитанные. */
+    @Operation(summary = "Уведомления о заседаниях", description = "Постранично; с непрочитанными: unread=true")
     @GetMapping("/notifications")
-    fun notifications(
-        @RequestParam(defaultValue = "false") unread: Boolean,
-        @RequestParam(defaultValue = "0") page: Int,
-        @RequestParam(defaultValue = "50") size: Int,
-    ) = notifications.myNotifications(unread, PageRequest(page, size))
+    fun notifications(@RequestParam(defaultValue = "false") unread: Boolean, @ParameterObject paging: PageRequest) =
+        notifications.myNotifications(unread, paging)
 
     /** Отмечает уведомление о заседании прочитанным. */
     @Operation(summary = "Прочитать уведомление")
@@ -58,14 +54,16 @@ class NotificationController(
     @GetMapping("/notifications/unread-count")
     fun unreadCount(): Map<String, Long> = mapOf("count" to notifications.unreadCount())
 
-    /** Уведомления о сроках и хранении доказательств. */
-    @Operation(summary = "Уведомления о сроках и хранении", description = "С непрочитанными: unread=true")
+    /** Уведомления о сроках и хранении доказательств; постранично, можно только непрочитанные. */
+    @Operation(summary = "Уведомления о сроках и хранении", description = "Постранично; с непрочитанными: unread=true")
     @GetMapping("/alerts")
-    fun alerts(
-        @RequestParam(defaultValue = "false") unread: Boolean,
-        @RequestParam(defaultValue = "0") page: Int,
-        @RequestParam(defaultValue = "50") size: Int,
-    ) = notifications.myAlerts(unread, PageRequest(page, size))
+    fun alerts(@RequestParam(defaultValue = "false") unread: Boolean, @ParameterObject paging: PageRequest) =
+        notifications.myAlerts(unread, paging)
+
+    /** Число непрочитанных уведомлений о сроках и хранении — для показателя на рабочем столе. */
+    @Operation(summary = "Число непрочитанных уведомлений о сроках и хранении")
+    @GetMapping("/alerts/unread-count")
+    fun unreadAlertCount(): Map<String, Long> = mapOf("count" to notifications.unreadAlertCount())
 
     /** Отмечает уведомление о сроке или хранении прочитанным. */
     @Operation(summary = "Прочитать уведомление о сроке")
@@ -85,13 +83,12 @@ class AuditController(private val audit: AuditService) {
     @GetMapping("/audit")
     fun list(@ParameterObject filter: AuditFilter): PageResponse<AuditEntryView> = audit.list(filter)
 
-    /** История объекта: например, доказательства или дела. */
+    /** История объекта: например, доказательства или дела; постранично. */
     @Operation(summary = "История объекта")
     @GetMapping("/audit/object")
     fun objectHistory(
         @RequestParam entityName: String,
         @RequestParam entityId: Long,
-        @RequestParam(defaultValue = "0") page: Int,
-        @RequestParam(defaultValue = "20") size: Int,
-    ): PageResponse<AuditEntryView> = audit.objectHistory(entityName, entityId, page, size)
+        @ParameterObject paging: PageRequest,
+    ): PageResponse<AuditEntryView> = audit.objectHistory(entityName, entityId, paging)
 }

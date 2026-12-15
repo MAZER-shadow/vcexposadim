@@ -66,7 +66,4 @@ class SseEmitterRegistry {
     private fun SseEmitter.forget() {
         emitters.values.forEach { it.remove(this) }
     }
-
-    /** Число сотрудников с открытым потоком. */
-    fun connectedEmployees(): Int = emitters.count { it.value.isNotEmpty() }
 }

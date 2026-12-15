@@ -35,11 +35,12 @@ data class ChangeCaseStatusRequest(
 
 /** Фильтр реестра дел. */
 data class CaseFilter(
-    @field:Schema(description = "Код статуса дела") val statusCode: String? = null,
+    @field:Schema(description = "Код статуса дела или несколько через запятую: registered, investigation, transferred_to_court, hearing, completed, archived") val statusCode: String? = null,
     @field:Schema(description = "Идентификатор следователя") val investigatorId: Long? = null,
     @field:Schema(description = "Идентификатор категории") val categoryId: Long? = null,
     @field:Schema(description = "Код категории (THEFT, FRAUD, VIOLENCE) — вместо идентификатора", example = "THEFT") val categoryCode: String? = null,
     @field:Schema(description = "Поиск по номеру дела и описанию") val query: String? = null,
+    @field:Schema(description = "Идентификаторы дел через запятую — вернуть только эти дела; так страница журнала узнаёт их номера") val ids: List<Long>? = null,
     @field:Schema(description = "Номер страницы, начиная с 0", defaultValue = "0") val page: Int = 0,
     @field:Schema(description = "Размер страницы, 1…100", defaultValue = "20") val size: Int = 20,
 ) {
@@ -113,13 +114,21 @@ data class StatusChangeView(
     val comment: String?,
 )
 
-/** Карточка дела: само дело и всё, что к нему относится. */
+/**
+ * Карточка дела: само дело, назначенный прокурор, история статусов и числа записей для ярлыков вкладок.
+ * Участники, сроки, доказательства и заседания не входят в карточку — каждая вкладка грузит свою страницу отдельным адресом.
+ */
 data class CaseCardView(
     val case: CaseView,
-    val persons: List<CasePersonView>,
-    val deadlines: List<DeadlineView>,
-    val evidence: List<EvidenceView>,
     val prosecutorAssignment: AssignmentView?,
-    val hearings: List<HearingView>,
     val statusHistory: List<StatusChangeView>,
+    @field:Schema(description = "Числа участников, сроков, доказательств и заседаний — для ярлыков вкладок") val counts: CaseCountsView,
+)
+
+/** Числа записей дела по вкладкам. */
+data class CaseCountsView(
+    val persons: Long,
+    val deadlines: Long,
+    val evidence: Long,
+    val hearings: Long,
 )

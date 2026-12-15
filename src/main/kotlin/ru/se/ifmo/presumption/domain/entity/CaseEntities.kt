@@ -11,7 +11,6 @@ import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import ru.se.ifmo.presumption.domain.enums.CaseStatusCode
 import ru.se.ifmo.presumption.domain.enums.DeadlineStatus
-import ru.se.ifmo.presumption.domain.enums.ProceduralRoleCode
 import java.io.Serializable
 import java.time.Instant
 import java.time.LocalDate
@@ -75,7 +74,10 @@ class CaseStatus {
     var isFinal: Boolean = false
 }
 
-/** Процессуальная роль лица в деле (справочник). Коды перечислены в [ProceduralRoleCode]. */
+/**
+ * Процессуальная роль лица в деле (справочник этапа 2: подозреваемый, обвиняемый, потерпевший, свидетель, иное).
+ * Сама по себе роль не означает виновности (FR-23).
+ */
 @Entity
 @Table(name = "procedural_roles")
 class ProceduralRole {

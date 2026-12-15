@@ -13,7 +13,7 @@ import ru.se.ifmo.presumption.repository.EmployeeRepository
 import ru.se.ifmo.presumption.repository.EmployeeRoleRepository
 
 /**
- * Хранит вход в HTTP-сессии и собирает сотрудника заново на каждый запрос.
+ * Хранит вход в HTTP-сессии и собирает сотрудника заново на каждый запрос — один раз за запрос.
  *
  * В сессии лежит только идентификатор сотрудника. Роли и признак активности читаются
  * из базы при каждом запросе, поэтому блокировка учётной записи и смена роли
@@ -30,10 +30,19 @@ class EmployeeSessionContextRepository(
      *
      * В Spring Security 7 этот метод помечен устаревшим, но остаётся единственным абстрактным
      * методом интерфейса, поэтому реализуется здесь; отложенная загрузка построена на нём.
+     *
+     * База читается один раз за запрос. Контейнер может прогнать тот же запрос через фильтры ещё раз —
+     * так он закрывает открытый поток уведомлений после ухода клиента; прочитанный сотрудник
+     * запоминается в атрибуте запроса, и повторный проход базе не нужен — в том числе когда она недоступна.
      */
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun loadContext(requestResponseHolder: HttpRequestResponseHolder): SecurityContext =
-        load(requestResponseHolder.request)
+    override fun loadContext(requestResponseHolder: HttpRequestResponseHolder): SecurityContext {
+        val request = requestResponseHolder.request
+        (request.getAttribute(LOADED_CONTEXT) as? SecurityContext)?.let { return it }
+        val context = load(request)
+        request.setAttribute(LOADED_CONTEXT, context)
+        return context
+    }
 
     /** Сохраняет вход в сессию: в ней лежит только идентификатор сотрудника. */
     override fun saveContext(context: SecurityContext, request: HttpServletRequest, response: HttpServletResponse) {
@@ -69,5 +78,8 @@ class EmployeeSessionContextRepository(
 
     companion object {
         const val EMPLOYEE_ID_ATTRIBUTE = "presumption.employeeId"
+
+        /** Атрибут запроса с уже собранным контекстом — живёт ровно столько, сколько сам запрос. */
+        private const val LOADED_CONTEXT = "presumption.loadedSecurityContext"
     }
 }

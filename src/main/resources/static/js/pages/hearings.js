@@ -1,13 +1,13 @@
 // Календарь судебных заседаний (FR-15): неделя по дням и список за период с фильтрами;
 // планирование заседания секретарём суда (FR-16, FR-17).
 
-import { get, post } from '../api.js';
+import { getAll, get, post } from '../api.js';
 import { employees, employeeOptions } from '../data.js';
 import { HEARING_STATUS, formatDateTime, formatTime, fromDateTimeInput, statusOf, toDateInput, toDateTimeInput } from '../format.js';
 import { startPage } from '../shell.js';
 import {
-    alertHtml, badgeHtml, esc, field, formDialog, html, input, linkHtml, loadingHtml, onAction, options,
-    pagination, param, query, select, table, toast,
+    alertHtml, attachPicker, badgeHtml, esc, fallbackPage, field, formDialog, html, input, linkHtml, loadingHtml, onAction, options,
+    pagination, param, PICKER_PAGE, pickerHtml, query, select, table, toast,
 } from '../ui.js';
 
 const PAGE_SIZE = 20;
@@ -169,13 +169,33 @@ startPage(async (ctx) => {
             status: state.status,
         };
         if (state.view === 'week') {
-            const data = await get('/api/hearings' + query({ ...filters, size: WEEK_LIMIT }));
-            result.innerHTML = (data.totalElements > data.content.length
-                ? alertHtml('warning', 'Показаны первые ' + data.content.length + ' заседаний из ' + data.totalElements + '. Уточните фильтры.') : '');
-            result.append(weekBoard(start, data.content));
+            // в сетке недели должны быть все заседания периода: страницы читаются до конца
+            let loaded;
+            try {
+                loaded = await getAll('/api/hearings', { params: filters, pageSize: WEEK_LIMIT });
+            } catch (error) {
+                result.innerHTML = alertHtml('error', esc(error.message));
+                return;
+            }
+            result.innerHTML = loaded.complete ? '' : alertHtml('warning', 'Показаны первые ' + loaded.items.length + ' заседаний. Уточните фильтры.');
+            result.append(weekBoard(start, loaded.items));
             return;
         }
-        const data = await get('/api/hearings' + query({ ...filters, page: state.page, size: PAGE_SIZE }));
+        let data;
+        try {
+            data = await get('/api/hearings' + query({ ...filters, page: state.page, size: PAGE_SIZE }));
+        } catch (error) {
+            result.innerHTML = alertHtml('error', esc(error.message));
+            return;
+        }
+        // запрошенной страницы уже нет — записей стало меньше: список уходит на последнюю существующую
+        const fallback = fallbackPage(data);
+        if (fallback !== null) {
+            state.page = fallback;
+            saveState();
+            await load();
+            return;
+        }
         result.innerHTML = '';
         result.append(table([
             { title: 'Начало', nowrap: true, cell: (hearing) => linkHtml('/hearing.html?id=' + hearing.id, formatDateTime(hearing.startsAt)) },
@@ -234,16 +254,25 @@ startPage(async (ctx) => {
      */
     async function planHearing() {
         // заседание планируется для дела, переданного в суд или уже в судебном рассмотрении
-        const [transferred, onHearing] = await Promise.all([
-            get('/api/cases' + query({ statusCode: 'transferred_to_court', size: 100 })),
-            get('/api/cases' + query({ statusCode: 'hearing', size: 100 })),
-        ]);
-        const cases = [...transferred.content, ...onHearing.content].sort((first, second) => first.caseNumber.localeCompare(second.caseNumber));
-        const courtrooms = ctx.dicts.courtrooms.filter((room) => room.active);
-        if (!cases.length) {
+        const statuses = ['transferred_to_court', 'hearing'];
+        const eligible = await get('/api/cases' + query({ statusCode: statuses.join(','), size: 1 }));
+        if (!eligible.totalElements) {
             toast('Нет дел, переданных в суд', 'warning');
             return;
         }
+        // дело можно выбрать заранее — из карточки дела
+        let preset = null;
+        if (presetCase) {
+            try {
+                const card = await get('/api/cases/' + presetCase);
+                if (statuses.includes(card.case.statusCode)) {
+                    preset = { value: card.case.id, label: card.case.caseNumber };
+                }
+            } catch (error) {
+                // дело недоступно или удалено — тогда его выбирают в самой форме
+            }
+        }
+        const courtrooms = ctx.dicts.courtrooms.filter((room) => room.active);
         const start = daysLater(new Date(), 1);
         start.setHours(10, 0, 0, 0);
         const end = new Date(start);
@@ -253,10 +282,11 @@ startPage(async (ctx) => {
             submitText: 'Запланировать',
             body: alertHtml('info', 'Участники дела получат уведомление. На одно время судьи или зала можно назначить только одно заседание.')
                 + '<div class="form-grid">'
-                + field('Дело', select('caseId', options(cases.map((item) => ({ value: item.id, label: item.caseNumber })), {
-                    selected: presetCase,
-                    placeholder: '— выберите дело —',
-                })), { required: true, wide: true })
+                + field('Дело', pickerHtml('caseId', { placeholder: 'Номер или описание дела', required: true }), {
+                    required: true,
+                    wide: true,
+                    hint: 'Только дела, переданные в суд или уже в судебном рассмотрении',
+                })
                 + field('Судья', select('judgeId', employeeOptions(judges)), { required: true })
                 + field('Зал', select('courtroomId', options(courtrooms.map((room) => ({ value: room.id, label: room.name })), { placeholder: '— выберите зал —' })), {
                     required: true,
@@ -264,6 +294,11 @@ startPage(async (ctx) => {
                 + field('Начало', input('startsAt', 'datetime-local', { value: toDateTimeInput(start.toISOString()) }), { required: true })
                 + field('Окончание', input('endsAt', 'datetime-local', { value: toDateTimeInput(end.toISOString()) }), { required: true })
                 + '</div>',
+            afterOpen: (form) => attachPicker(form.querySelector('.picker'), {
+                search: (text, page) => get('/api/cases' + query({ query: text, statusCode: statuses.join(','), page, size: PICKER_PAGE })),
+                item: (item) => ({ value: item.id, label: item.caseNumber + ' — ' + item.categoryName }),
+                preset,
+            }),
             onSubmit: (values) => post('/api/hearings', {
                 caseId: values.caseId,
                 judgeId: values.judgeId,

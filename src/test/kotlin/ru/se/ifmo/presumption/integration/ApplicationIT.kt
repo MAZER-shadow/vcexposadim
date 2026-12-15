@@ -71,13 +71,25 @@ class ApplicationIT {
         )
         assertEquals(14, triggerNames.size, "число триггеров")
 
-        // Расписание заседаний (раздел 6 отчёта этапа 2): два ограничения EXCLUDE на расширении btree_gist
+        // Расписание заседаний (раздел 6 отчёта этапа 2): два ограничения EXCLUDE.
+        // Слот «зал или судья и время» кодирует функция fn_hearing_slot, поэтому
+        // расширение btree_gist не нужно
         val exclusion = jdbc.queryForList(
             "select conname from pg_constraint where contype = 'x' and conrelid = 'hearings'::regclass",
             String::class.java,
         )
         assertEquals(setOf("ex_hearing_room_time", "ex_hearing_judge_time"), exclusion.toSet())
-        assertEquals(1L, count("select count(*) from pg_extension where extname = 'btree_gist'"), "btree_gist")
+        val roomRule = jdbc.queryForObject(
+            "select pg_get_constraintdef(oid) from pg_constraint where conname = 'ex_hearing_room_time' and conrelid = 'hearings'::regclass",
+            String::class.java,
+        )!!
+        assertTrue(roomRule.contains("fn_hearing_slot(courtroom_id, starts_at, ends_at)"), roomRule)
+        // Схема собрана без пакета contrib: в базе нет расширений, кроме встроенного plpgsql.
+        // Какие расширения сервер может установить вообще — выводится в отчёт теста
+        assertEquals(listOf("plpgsql"), jdbc.queryForList("select extname from pg_extension order by extname", String::class.java))
+        val available = jdbc.queryForList("select name from pg_available_extensions order by name", String::class.java)
+        println("Сервер PostgreSQL может установить расширения: ${available.joinToString()}")
+        assertTrue(available.contains("plpgsql"))
 
         // 15 индексов раздела 9 отчёта этапа 2
         val indexNames = jdbc.queryForList("select indexname from pg_indexes where schemaname = 'public'", String::class.java)

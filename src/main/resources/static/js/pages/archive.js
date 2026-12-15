@@ -5,8 +5,8 @@ import { employees, employeeOptions } from '../data.js';
 import { VERDICT_OUTCOME, formatDate, statusOf, toDateInput } from '../format.js';
 import { startPage } from '../shell.js';
 import {
-    badgeHtml, clearForm, emptyHtml, esc, field, html, input, linkHtml, loadingHtml, options, param, query, select,
-    statCardsHtml, table,
+    alertHtml, badgeHtml, clearForm, emptyHtml, esc, fallbackPage, field, html, input, linkHtml, loadingHtml, options, pagination,
+    param, query, select, statCardsHtml, table,
 } from '../ui.js';
 
 /** Доля в процентах с одним знаком: 0.256 → «25,6 %»; для пустой доли — прочерк. */
@@ -18,7 +18,7 @@ startPage(async (ctx) => {
     const root = document.getElementById('page');
     const judges = await employees('JUDGE');
 
-    // Фильтры поиска и период статистики лежат в адресе страницы; период по умолчанию — с начала года
+    // Фильтры поиска, номер его страницы и период статистики лежат в адресе страницы; период по умолчанию — с начала года
     const search = {
         articleCode: param('articleCode') || '',
         judgeId: param('judgeId') || '',
@@ -27,6 +27,7 @@ startPage(async (ctx) => {
         minMonths: param('minMonths') || '',
         maxMonths: param('maxMonths') || '',
     };
+    let page = Number(param('page') || 0);
     const period = {
         from: param('from') || new Date().getFullYear() + '-01-01',
         to: param('to') || toDateInput(new Date().toISOString()),
@@ -56,9 +57,9 @@ startPage(async (ctx) => {
         + '<button type="submit" class="btn">Показать</button></form>'
         + '<div class="card-body tight" id="stats-result"></div></section>';
 
-    /** Запоминает фильтры поиска и период статистики в адресе страницы. */
+    /** Запоминает фильтры поиска, номер страницы и период статистики в адресе страницы. */
     function saveState() {
-        window.history.replaceState(null, '', '/archive.html' + query({ ...search, from: period.from, to: period.to }));
+        window.history.replaceState(null, '', '/archive.html' + query({ ...search, page: page || '', from: period.from, to: period.to }));
     }
 
     root.querySelector('#search').addEventListener('submit', (event) => {
@@ -70,6 +71,7 @@ startPage(async (ctx) => {
         search.year = form.year.value;
         search.minMonths = form.minMonths.value;
         search.maxMonths = form.maxMonths.value;
+        page = 0; // с новыми фильтрами результат начинают с первой страницы
         saveState();
         runSearch();
     });
@@ -77,6 +79,7 @@ startPage(async (ctx) => {
         Object.keys(search).forEach((name) => {
             search[name] = '';
         });
+        page = 0;
         clearForm(root.querySelector('#search'));
         saveState();
         runSearch();
@@ -94,21 +97,38 @@ startPage(async (ctx) => {
     });
     await Promise.all([runSearch(), runStatistics()]);
 
-    /** Выполняет поиск по архиву (FR-20): фильтры комбинируются, поиск делает функция этапа 2 fn_search_archive. */
+    /**
+     * Выполняет поиск по архиву (FR-20): фильтры комбинируются, поиск делает функция этапа 2 fn_search_archive.
+     * Результат приходит страницами; чужие дела отсеивает сервер ещё до разбиения.
+     */
     async function runSearch() {
         const result = root.querySelector('#search-result');
         result.innerHTML = loadingHtml();
-        const data = await get('/api/archive' + query(search));
+        let data;
+        try {
+            data = await get('/api/archive' + query({ ...search, page }));
+        } catch (error) {
+            result.innerHTML = alertHtml('error', esc(error.message));
+            return;
+        }
+        // запрошенной страницы уже нет — записей стало меньше: список уходит на последнюю существующую
+        const fallback = fallbackPage(data);
+        if (fallback !== null) {
+            page = fallback;
+            saveState();
+            await runSearch();
+            return;
+        }
         result.innerHTML = '';
-        if (!data.rows.length) {
-            result.append(html(emptyHtml(data.message || 'По заданным фильтрам в архиве ничего не найдено')));
+        if (!data.content.length) {
+            result.append(html(emptyHtml('По заданным фильтрам ничего не найдено')));
             return;
         }
         result.append(table([
             {
                 title: 'Архивный номер',
                 nowrap: true,
-                cell: (row) => (row.caseId ? linkHtml('/case.html?id=' + row.caseId, row.archiveNumber) : esc(row.archiveNumber)),
+                cell: (row) => linkHtml('/case.html?id=' + row.caseId, row.archiveNumber),
             },
             { title: 'Номер дела', cell: (row) => esc(row.caseNumber) },
             { title: 'Статья УК', nowrap: true, cell: (row) => esc(row.articleCode) },
@@ -124,14 +144,25 @@ startPage(async (ctx) => {
                 cell: (row) => (row.imprisonmentMonths !== null && row.imprisonmentMonths !== undefined ? esc(row.imprisonmentMonths) + ' мес.' : '—'),
             },
             { title: 'Судья', cell: (row) => esc(row.judgeName) },
-        ], data.rows));
+        ], data.content));
+        result.append(pagination(data.page, data.totalPages, data.totalElements, (next) => {
+            page = next;
+            saveState();
+            runSearch();
+        }));
     }
 
     /** Считает показатели судей за период (FR-21) и рисует сводные карточки и таблицу по судьям. */
     async function runStatistics() {
         const result = root.querySelector('#stats-result');
         result.innerHTML = loadingHtml();
-        const data = await get('/api/statistics' + query(period));
+        let data;
+        try {
+            data = await get('/api/statistics' + query(period));
+        } catch (error) {
+            result.innerHTML = alertHtml('error', esc(error.message));
+            return;
+        }
         const total = (pick) => data.judges.reduce((sum, judge) => sum + pick(judge), 0);
         const part = (count) => (data.totalCases ? count / data.totalCases : null);
 

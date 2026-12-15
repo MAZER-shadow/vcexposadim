@@ -6,7 +6,7 @@ import {
     ADMISSIBILITY, ATTENDANCE, CASE_STATUS, CASE_STATUS_ORDER, COLUMN_NAMES, DEADLINE_STATUS, DEADLINE_TYPE, HEARING_STATUS,
     PROCEDURAL_ROLE, ROLE_NAMES, VERDICT_OUTCOME, formatDate, formatDateTime,
 } from './format.js';
-import { badgeHtml, esc, field, formDialog, textarea, toast } from './ui.js';
+import { badgeHtml, esc, field, formDialog, linkHtml, query, textarea, toast } from './ui.js';
 
 /** Линия стадий дела: шесть стадий по порядку; пройденные отмечены, текущая выделена (FR-04). */
 export function stepperHtml(statusCode) {
@@ -32,6 +32,7 @@ const REFERENCES = {
     courtroom_id: 'courtroom',
     department_id: 'department',
     case_id: 'case',
+    person_id: 'person',
     investigator_id: 'employee',
     judge_id: 'employee',
     prosecutor_id: 'employee',
@@ -58,29 +59,70 @@ const OWN_KEYS = {
 const SERVICE_COLUMNS = ['created_at', 'updated_at'];
 
 /**
- * Названия для ссылок журнала: в снимках строк ссылки хранятся идентификаторами.
- * Справочники и залы сервер отдаёт целиком, сотрудники, дела и лица — первыми ста записями;
+ * Названия для ссылок журнала по записям [entries]: в снимках строк ссылки хранятся идентификаторами.
+ * Справочники и залы сервер отдаёт целиком, а дела, лиц и сотрудников запрашиваем только тех,
+ * что встречаются в этих записях, — по идентификаторам; список не зависит от того, сколько их накопилось.
  * withBlocked добавляет заблокированных сотрудников — их действия остаются в журнале (список доступен администратору).
  */
-export async function loadNames(ctx, { withBlocked = false } = {}) {
+export async function loadNames(ctx, entries, { withBlocked = false } = {}) {
+    // идентификаторы ссылок из снимков «до» и «после»; для записи о самом деле — номер дела из колонки «Объект»
+    const ids = { case: new Set(), person: new Set(), employee: new Set() };
+    entries.forEach((entry) => {
+        if (entry.entityName === 'criminal_cases' && entry.entityId) {
+            ids.case.add(String(entry.entityId));
+        }
+        [entry.oldData, entry.newData].forEach((data) => {
+            Object.entries(parseRow(data)).forEach(([key, value]) => {
+                const reference = REFERENCES[key];
+                if (reference && ids[reference] && value !== null && value !== undefined && value !== '') {
+                    ids[reference].add(String(value));
+                }
+            });
+        });
+    });
+    const byIds = (url, wanted) => (wanted.size
+        ? get(url + query({ ids: [...wanted].join(',') })).then((page) => page.content)
+        : Promise.resolve([]));
+    // не удалось узнать названия (нет доступа, сервер не ответил) — записи журнала покажутся с номерами вместо названий
     const [staff, cases, persons, rooms, accounts] = await Promise.all([
-        get('/api/employees?size=100'),
-        get('/api/cases?size=100'),
-        get('/api/persons?size=100'),
-        get('/api/courtrooms?includeInactive=true'),
-        withBlocked ? get('/api/admin/accounts?size=100') : Promise.resolve(null),
+        byIds('/api/employees', ids.employee).catch(() => []),
+        byIds('/api/cases', ids.case).catch(() => []),
+        byIds('/api/persons', ids.person).catch(() => []),
+        get('/api/courtrooms?includeInactive=true').catch(() => []),
+        withBlocked ? byIds('/api/admin/accounts', ids.employee).catch(() => []) : Promise.resolve(null),
     ]);
-    const byId = (items, property) => new Map(items.map((item) => [String(item.id), item[property]]));
+    const byId = (items, property) => new Map((items || []).map((item) => [String(item.id), item[property]]));
     return {
-        employee: byId(withBlocked ? accounts.content : staff.content, 'fullName'),
-        case: byId(cases.content, 'caseNumber'),
-        person: byId(persons.content, 'fullName'),
+        employee: byId(withBlocked ? accounts : staff, 'fullName'),
+        case: byId(cases, 'caseNumber'),
+        person: byId(persons, 'fullName'),
         caseStatus: byId(ctx.dicts.caseStatuses, 'name'),
         caseCategory: byId(ctx.dicts.caseCategories, 'name'),
         evidenceType: byId(ctx.dicts.evidenceTypes, 'name'),
         courtroom: byId(rooms, 'name'),
         department: byId(ctx.dicts.departments, 'name'),
     };
+}
+
+/** Действие «Прочитано»: обработчик задаёт страница через onAction(). */
+function readButton(kind, id) {
+    return '<button type="button" class="btn-link" data-action="read" data-kind="' + kind + '" data-id="' + id + '">Прочитано</button>';
+}
+
+/** Строка списка уведомления о заседании: текст, время, ссылка на заседание; непрочитанное можно отметить прочитанным. */
+export function noteItemHtml(note) {
+    return '<li><div class="list-item"><div class="list-item-main"><div>' + esc(note.message) + '</div>'
+        + '<div class="muted small">' + esc(formatDateTime(note.createdAt)) + (note.read ? '' : ' · не прочитано') + '</div></div>'
+        + '<div class="list-item-side">' + (note.hearingId ? linkHtml('/hearing.html?id=' + note.hearingId, 'Заседание') : '')
+        + (note.read ? '' : readButton('notification', note.id)) + '</div></div></li>';
+}
+
+/** Строка списка напоминания о сроке или сроке хранения: тема, текст, время; непрочитанное можно отметить прочитанным. */
+export function alertItemHtml(alert) {
+    return '<li><div class="list-item"><div class="list-item-main"><div>' + esc(alert.subject) + '</div>'
+        + '<div class="muted small">' + esc(alert.body) + '</div>'
+        + '<div class="muted small">' + esc(formatDateTime(alert.createdAt)) + '</div></div>'
+        + '<div class="list-item-side">' + (alert.read ? '' : readButton('alert', alert.id)) + '</div></div></li>';
 }
 
 /** Разбирает снимок строки таблицы из журнала (JSON); пустой или повреждённый снимок даёт пустой объект. */
@@ -140,7 +182,7 @@ function showCell(key, value, names) {
  * Различия снимков «до» и «после»: только те колонки, значение которых изменилось.
  * names — названия ссылок (loadNames); ownKey — главный ключ самой записи, он в изменениях не показывается.
  */
-export function diffRows(oldData, newData, { names = null, ownKey = '' } = {}) {
+function diffRows(oldData, newData, { names = null, ownKey = '' } = {}) {
     const before = parseRow(oldData);
     const after = parseRow(newData);
     const keys = Object.keys(after).length ? Object.keys(after) : Object.keys(before);

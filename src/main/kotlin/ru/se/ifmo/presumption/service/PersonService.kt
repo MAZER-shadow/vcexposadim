@@ -40,11 +40,11 @@ class PersonService(
     private val access: CaseAccessPolicy,
 ) {
 
-    /** Поиск лиц по фамилии и имени; пустой запрос возвращает всех постранично. */
+    /** Поиск лиц по фамилии и имени; пустой запрос возвращает всех постранично. [ids] оставляет только заданных лиц. */
     @Transactional(readOnly = true)
-    fun search(query: String?, paging: PageRequest): PageResponse<PersonView> {
-        val needle = query?.trim().orEmpty()
-        return persons.search("%$needle%", paging.toPageable()).toResponse(::toPersonView)
+    fun search(query: String?, paging: PageRequest, ids: List<Long>? = null): PageResponse<PersonView> {
+        val pattern = query?.trim()?.takeIf { it.isNotEmpty() }?.let(::likePattern)
+        return persons.search(pattern, ids, paging.toPageable()).toResponse(::toPersonView)
     }
 
     /** Карточка лица. */
@@ -122,26 +122,29 @@ class PersonService(
         return caseMapper.toCasePersonViews(listOf(casePersons.save(link)), mapOf(personId to find(personId))).first()
     }
 
-    /** Участники дела с процессуальными ролями. */
+    /** Страница участников дела с процессуальными ролями — вкладка карточки дела. */
     @Transactional(readOnly = true)
-    fun listCasePersons(caseId: Long): List<CasePersonView> {
+    fun listCasePersons(caseId: Long, paging: PageRequest): PageResponse<CasePersonView> {
         access.requireRead(cases.getEntity(caseId))
-        val links = casePersons.findByIdCaseId(caseId)
-        val personsById: Map<Long, Person> = persons.findAllById(links.map { it.id.personId }).mapNotNull { p -> p.personId?.let { it to p } }.toMap()
-        return caseMapper.toCasePersonViews(links, personsById)
+        val page = casePersons.findPageByCaseId(caseId, paging.toPageable())
+        val personsById: Map<Long, Person> =
+            persons.findAllById(page.content.map { it.id.personId }).mapNotNull { p -> p.personId?.let { it to p } }.toMap()
+        return PageResponse(caseMapper.toCasePersonViews(page.content, personsById), page.number, page.size, page.totalElements, page.totalPages)
     }
 
     /**
-     * Дела лица и роли в них по представлению `v_person_case_status`; итог суда идёт отдельным полем.
+     * Страница дел лица и его ролей в них по представлению `v_person_case_status`; итог суда идёт отдельным полем.
      * Отдаются только дела, карточку которых сотрудник вправе читать: посторонний следователь
-     * не должен узнавать о деле лица, даже не открывая карточку дела.
+     * не должен узнавать о деле лица, даже не открывая карточку дела. Право доступа применяется в запросе,
+     * до разбиения на страницы, поэтому страница выходит полной, а «всего» считает только доступные дела.
      */
     @Transactional(readOnly = true)
-    fun personCaseStatus(personId: Long): List<PersonCaseStatusView> {
+    fun personCaseStatus(personId: Long, paging: PageRequest): PageResponse<PersonCaseStatusView> {
         find(personId)
-        return persons.personCaseStatus(personId)
-            .filter { access.canRead(cases.getEntity(it.caseId)) }
-            .map {
+        val pageable = paging.toPageable()
+        val readable = access.readableCaseIds()
+        if (readable != null && readable.isEmpty()) return PageResponse(emptyList(), pageable.pageNumber, pageable.pageSize, 0, 0)
+        return persons.personCaseStatus(personId, readable == null, readable ?: listOf(-1L), pageable).toResponse {
             PersonCaseStatusView(it.caseId, it.caseNumber, it.proceduralRoleCode, it.proceduralRole, it.courtOutcome, it.verdictDate)
         }
     }

@@ -1,5 +1,7 @@
 package ru.se.ifmo.presumption.dbfn
 
+import org.springframework.data.domain.Page
+import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.jpa.repository.query.Procedure
 import org.springframework.data.repository.Repository
@@ -111,8 +113,9 @@ interface VerdictFunctionRepository : Repository<Verdict, Long> {
     ): Long
 }
 
-/** Строка результата `fn_search_archive`: архивная карточка дела. */
+/** Строка результата `fn_search_archive`: архивная карточка дела и идентификатор самого дела. */
 interface ArchiveRow {
+    val caseId: Long
     val archiveNumber: String
     val caseNumber: String
     val articleCode: String
@@ -126,12 +129,29 @@ interface ArchiveRow {
 interface ArchiveFunctionRepository : Repository<ArchiveRecord, Long> {
 
     /**
-     * FR-20: поиск архивных дел по статье, судье, результату, году и сроку наказания.
-     * Все параметры необязательные; фильтрация выполняется внутри функции.
+     * FR-20: страница поиска архивных дел по статье, судье, результату, году и сроку наказания.
+     * Фильтры применяет функция этапа 2; поверх её результата запрос соединяет архивную запись
+     * дела и отбирает только дела, которые сотрудник вправе читать: [seesAll] — ограничений нет,
+     * иначе в странице остаются дела из [readableIds]. Право доступа применяется до разбиения
+     * на страницы, поэтому страница выходит полной, а «всего» считает только доступные дела.
+     * Сортировка та же, что у функции: дата приговора по убыванию, затем номер дела.
      */
     @Query(
         nativeQuery = true,
-        value = "SELECT * FROM fn_search_archive(:articleCode, :judgeId, :outcome, :year, :minMonths, :maxMonths)",
+        countQuery = """
+            SELECT count(*)
+              FROM fn_search_archive(:articleCode, :judgeId, :outcome, :year, :minMonths, :maxMonths) s
+              JOIN archive_records ar ON ar.archive_number = s.archive_number
+             WHERE (:seesAll = TRUE OR ar.case_id IN (:readableIds))
+            """,
+        value = """
+            SELECT ar.case_id, s.archive_number, s.case_number, s.article_code, s.verdict_date,
+                   s.outcome, s.imprisonment_months, s.judge_name
+              FROM fn_search_archive(:articleCode, :judgeId, :outcome, :year, :minMonths, :maxMonths) s
+              JOIN archive_records ar ON ar.archive_number = s.archive_number
+             WHERE (:seesAll = TRUE OR ar.case_id IN (:readableIds))
+             ORDER BY s.verdict_date DESC, s.case_number
+            """,
     )
     fun search(
         @Param("articleCode") articleCode: String?,
@@ -140,7 +160,10 @@ interface ArchiveFunctionRepository : Repository<ArchiveRecord, Long> {
         @Param("year") year: Int?,
         @Param("minMonths") minMonths: Int?,
         @Param("maxMonths") maxMonths: Int?,
-    ): List<ArchiveRow>
+        @Param("seesAll") seesAll: Boolean,
+        @Param("readableIds") readableIds: Collection<Long>,
+        pageable: Pageable,
+    ): Page<ArchiveRow>
 }
 
 /** Процедура напоминаний по контрольным срокам (UC-7). */

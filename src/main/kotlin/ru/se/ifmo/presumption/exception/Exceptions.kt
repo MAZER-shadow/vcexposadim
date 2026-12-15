@@ -27,3 +27,8 @@ class UnauthenticatedException(message: String = "Требуется вход в
 
 /** Запрос не прошёл проверку данных. */
 class ValidationException(message: String) : ApiException("VALIDATION_FAILED", message)
+
+/** База данных недоступна: запрос отклонён временно, его нужно повторить позже. */
+class ServiceUnavailableException(
+    message: String = "Сервис временно недоступен: нет связи с базой данных. Повторите через минуту",
+) : ApiException("SERVICE_UNAVAILABLE", message)

@@ -154,6 +154,7 @@ class ApiExceptionHandler(private val dbErrors: DbErrorTranslator) {
         is BusinessRuleException -> HttpStatus.UNPROCESSABLE_ENTITY
         is ValidationException -> HttpStatus.BAD_REQUEST
         is UnauthenticatedException -> HttpStatus.UNAUTHORIZED
+        is ServiceUnavailableException -> HttpStatus.SERVICE_UNAVAILABLE
         else -> HttpStatus.BAD_REQUEST
     }
 }

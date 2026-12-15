@@ -4,7 +4,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.core.context.SecurityContextHolder
-import ru.se.ifmo.presumption.dto.CaseFilter
 import ru.se.ifmo.presumption.dto.CreateCaseRequest
 import ru.se.ifmo.presumption.dto.CaseView
 import ru.se.ifmo.presumption.service.CaseService
@@ -45,11 +44,6 @@ abstract class ScenarioTest {
             investigatorId = investigatorId,
             shortDescription = "Тестовое дело",
         )
-
-    /** Дело по номеру из реестра. */
-    fun caseByNumber(number: String): CaseView =
-        cases.list(CaseFilter(query = number, size = 100)).content.firstOrNull { it.caseNumber == number }
-            ?: error("Дело $number не найдено в реестре")
 
     /** Выполняет блок от имени сотрудника, не оформляя тест аннотацией [ru.se.ifmo.presumption.support.WithEmployee]. */
     fun <T> asEmployee(login: String, block: () -> T): T {

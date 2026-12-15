@@ -2,13 +2,12 @@
 // цепочка владения и история изменений. Действия — по тем же правилам, что проверяет сервер.
 
 import { get, post } from '../api.js';
-import { employees, employeeOptions } from '../data.js';
 import { ADMISSIBILITY, AUDIT_ACTION, formatBytes, formatDate, formatDateTime, statusOf } from '../format.js';
 import { changesHtml, loadNames } from '../parts.js';
 import { startPage } from '../shell.js';
 import {
-    actionButton, alertHtml, badgeHtml, esc, field, formDialog, html, input, kvHtml, linkHtml, loadingHtml, onAction,
-    options, pagination, param, query, select, table, textarea, toast,
+    actionButton, alertHtml, attachPicker, badgeHtml, esc, field, formDialog, html, input, kvHtml, linkHtml, loadingHtml, onAction,
+    options, pagination, param, PICKER_PAGE, pickerHtml, query, select, table, textarea, toast,
 } from '../ui.js';
 
 /** Максимальный размер файла — как у сервера (настройка Spring по умолчанию). */
@@ -24,8 +23,6 @@ startPage(async (ctx) => {
         return;
     }
     root.innerHTML = loadingHtml('Загрузка доказательства…');
-    // ссылки в истории изменений показываются названиями
-    const names = await loadNames(ctx);
     let data = await loadAll();
 
     onAction(root, {
@@ -151,9 +148,11 @@ startPage(async (ctx) => {
             + '</ul></div></section>'));
     }
 
-    /** Рисует список истории изменений с постраничной навигацией. */
-    function renderHistory() {
+    /** Рисует список истории изменений с постраничной навигацией; ссылки в записях показываются названиями. */
+    async function renderHistory() {
         const history = root.querySelector('#history');
+        // названия дел, лиц и сотрудников берутся по идентификаторам из записей этой страницы истории
+        const names = await loadNames(ctx, data.history.content);
         // сотрудник без прав администратора видит в истории только собственные действия
         const empty = ctx.isAdmin() ? 'Записей нет' : 'Ваших изменений нет. Весь журнал действий видит администратор';
         history.innerHTML = '';
@@ -193,17 +192,21 @@ startPage(async (ctx) => {
     /** Диалог передачи доказательства (FR-08): утерянное не передаётся, получатель — другой активный сотрудник. */
     async function transferEvidence() {
         const item = data.evidence;
-        const recipients = (await employees()).filter((employee) => employee.id !== ctx.user.id);
         const transferred = await formDialog({
             title: 'Передача доказательства',
             submitText: 'Передать',
             body: alertHtml('info', 'Вы передаёте доказательство «' + esc(item.description) + '». Новым держателем станет получатель, '
                 + 'а запись о передаче попадёт в цепочку владения.')
                 + '<div class="form-grid">'
-                + field('Кому', select('toEmployeeId', employeeOptions(recipients)), { required: true, wide: true })
+                + field('Кому', pickerHtml('toEmployeeId', { placeholder: 'Фамилия или логин сотрудника', required: true }), { required: true, wide: true })
                 + field('Новое место хранения', input('toLocation', 'text', { value: item.currentLocation }), { required: true, wide: true })
                 + field('Заметка о передаче', textarea('note', { rows: 2 }), { wide: true })
                 + '</div>',
+            afterOpen: (form) => attachPicker(form.querySelector('.picker'), {
+                search: (text, page) => get('/api/employees' + query({ query: text, page, size: PICKER_PAGE })),
+                item: (employee) => ({ value: employee.id, label: employee.fullName }),
+                exclude: [ctx.user.id], // получатель — другой сотрудник
+            }),
             onSubmit: (values) => post('/api/evidences/' + evidenceId + '/transfers', values),
         });
         if (transferred) {
